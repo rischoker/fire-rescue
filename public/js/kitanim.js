@@ -11,11 +11,14 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3
 const wp = (o, v = new THREE.Vector3()) => o.getWorldPosition(v);
 
 // pose de la pantalla final → clip de Meshy (si ganaron / si perdieron). null = pose por IK sobre Idle.
-const POSE_CLIP_WIN = { hero: 'Boom_Dance', victory: 'All_Night_Dance', cheer: 'Boxing_Practice', point: 'Agree_Gesture' };
-const POSE_CLIP_LOSE = { hero: null, victory: 'Alert', cheer: 'Alert', point: 'Agree_Gesture' };
-const POSE_LOSE_IK = { hero: 'crossed' };
+// Sin bailes ni poses hechas por código: de pie, firmes y con la herramienta en la mano (como foto de cuadrilla).
+// Cuando haya clips de Meshy para el podio (Victory_Cheer, Hand_on_Hip_Gesture…), se ponen aquí.
+const POSE_CLIP_WIN = {};
+const POSE_CLIP_LOSE = {};
+const POSE_LOSE_IK = {};
+const NO_IK_POSES = true;
 // poses con la mano derecha ocupada (la herramienta se guarda)
-export const KIT_BUSY = new Set(['salute', 'crossed', 'hips', 'hero', 'victory', 'cheer', 'point']);
+export const KIT_BUSY = new Set();
 
 // Objetivos IK en el espacio del bombero (modelo de Meshy, 1.70 m, mirando a +z; x negativa = su mano derecha).
 // tip = punta de los dedos en ese punto; wrist = la muñeca; hand = hacia dónde apuntan los dedos; pole = hacia dónde va el codo.
@@ -75,11 +78,11 @@ export class KitAnim {
     let ikPose = null, clip = null;
     if (this.pose) {
       clip = (this.won ? POSE_CLIP_WIN : POSE_CLIP_LOSE)[this.pose];
-      ikPose = clip ? null : (!this.won && POSE_LOSE_IK[this.pose]) || this.pose;
+      ikPose = clip || NO_IK_POSES ? null : (!this.won && POSE_LOSE_IK[this.pose]) || this.pose;
     }
     if (clip && H.has(clip)) H.play(clip); else H.move(speed);
     // gestos al azar en el lobby (clips reales)
-    if (this.mode === 'idle' && !this.pose && speed < 0.1 && this.wave <= 0) {
+    if (false && this.mode === 'idle' && !this.pose && speed < 0.1 && this.wave <= 0) {   // gestos al azar desactivados: de pie y firmes
       if (this.fidget) {
         if ((this.fidgetT -= dt) <= 0) { if (this.fidget === 'Agree_Gesture') H.stopAction(); this.fidget = null; this.nextFidget = 4 + Math.random() * 6; }
       } else if ((this.nextFidget -= dt) <= 0) {
@@ -99,7 +102,7 @@ export class KitAnim {
       tg.Right = { wrist: toBody(V(0, -0.02, 0.1)), pole: [-0.6, -1, 0] };
       tg.Left = { wrist: toBody(V(0, -0.02, -0.2)), pole: [0.6, -1, 0] };
     }
-    if (!this.pose && this.wave > 0) tg.Left = { wrist: [0.36 + Math.sin(this.t * 11) * 0.06, 1.56, 0.11], hand: [0.15, 1, 0.1], pole: [1, -1, 0] };
+    if (false && !this.pose && this.wave > 0) tg.Left = { wrist: [0.36 + Math.sin(this.t * 11) * 0.06, 1.56, 0.11], hand: [0.15, 1, 0.1], pole: [1, -1, 0] };
     if (!this.pose && this.cheer > 0) tg.Left = { wrist: [0.22, 1.9 - Math.max(0, Math.sin(this.t * 9)) * 0.09, 0.12], hand: [0, 1, 0.1], pole: [1, -0.4, -0.2] };
     for (const s of ['Left', 'Right']) {
       const want = tg[s] ? 1 : 0;

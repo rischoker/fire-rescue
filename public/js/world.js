@@ -534,7 +534,25 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   const lobbyLight = new THREE.SpotLight(0xffe2c0, 260, 30, 0.36, 0.7, 1.6); lobbyLight.position.set(19, 6, 9); lobbyLight.target.position.set(11, 1, 2); scene.add(lobbyLight, lobbyLight.target);
   const nozzleMat = new THREE.MeshStandardMaterial({ color: 0x9a9a9a, metalness: .9, roughness: .3 });
   const hoseMat = new THREE.MeshStandardMaterial({ color: 0x8a7a55, roughness: .8 });
-  const ENTRY = [13.2, -8.5];   // los bomberos bajan del camión y caminan a su puesto
+  const ENTRY = [12.6, -8.5];
+  // huella del camión en el suelo (con margen para el cuerpo del bombero)
+  const TRUCK_BOX = { x0: 13.34 - 0.6, x1: 16.26 + 0.6, z0: -13.1 - 0.6, z1: -4.8 + 0.6 };
+  function segHitsBox(ax, az, bx, bz, B) {
+    let t0 = 0, t1 = 1; const dx = bx - ax, dz = bz - az;
+    for (const [p, q] of [[-dx, ax - B.x0], [dx, B.x1 - ax], [-dz, az - B.z0], [dz, B.z1 - az]]) {
+      if (Math.abs(p) < 1e-9) { if (q < 0) return false; continue; }
+      const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    return t1 - t0 > 1e-4;
+  }
+  function aroundTruck(px, pz, tx, tz) {
+    const B = TRUCK_BOX, inside = (x, z) => x > B.x0 && x < B.x1 && z > B.z0 && z < B.z1;
+    if (inside(px, pz) || inside(tx, tz) || !segHitsBox(px, pz, tx, tz, B)) return null;
+    const m = 0.05, corners = [[B.x0 - m, B.z1 + m], [B.x1 + m, B.z1 + m], [B.x0 - m, B.z0 - m], [B.x1 + m, B.z0 - m]];
+    let best = null, bd = Infinity;
+    for (const k of corners) { if (segHitsBox(px, pz, k[0], k[1], B)) continue; const d = Math.hypot(k[0] - px, k[1] - pz) + Math.hypot(tx - k[0], tz - k[1]); if (d < bd) { bd = d; best = k; } }
+    return best;
+  }   // los bomberos bajan del camión y caminan a su puesto
   function addCrew(id, unit) {
     const i = crew.length; if (i >= CREW_SPOTS.length) return null;
     const m = new THREE.Group();
@@ -902,12 +920,15 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     state.ft = finale ? (state.ft || 0) + dt : 0;
     for (const c of crew) {
       c.mesh.visible = !finale || c.podium != null;
-      const [tx, tz] = finale && c.podium != null ? PODIUM_SPOTS[c.podium] : lobby ? LOBBY_SPOTS[crew.indexOf(c)] : c.spot;
-      const p = c.mesh.position, dx = tx - p.x, dz = tz - p.z, dist = Math.hypot(dx, dz);
+      let [tx, tz] = finale && c.podium != null ? PODIUM_SPOTS[c.podium] : lobby ? LOBBY_SPOTS[crew.indexOf(c)] : c.spot;
+      const p = c.mesh.position, goalDist = Math.hypot(tx - p.x, tz - p.z);
+      // no atravesar el camión: si el camino lo cruza, primero van a la esquina del camión más cercana
+      const wpt = aroundTruck(p.x, p.z, tx, tz); if (wpt) [tx, tz] = wpt;
+      const dx = tx - p.x, dz = tz - p.z, dist = wpt ? Math.max(Math.hypot(dx, dz), 0.5) : Math.hypot(dx, dz);
       let speed = 0;
       const waitTurn = finale && c.podium != null && state.ft < 0.4 + c.podium * 0.3;   // entran uno tras otro
       if (dist > 0.08 && !waitTurn) {   // trotar hacia el puesto (no deslizarse)
-        speed = Math.min(game ? 2.6 : finale ? 2.4 : KIT ? 1.5 : 1.85, dist * 2.6); const st = Math.min(dist, speed * dt);
+        speed = Math.min(game ? 2.6 : finale ? 2.4 : KIT ? 1.5 : 1.85, goalDist * 2.6); const st = Math.min(Math.hypot(dx, dz), speed * dt);
         p.x += dx / dist * st; p.z += dz / dist * st;
         c.arrived = false;
       } else if (!c.arrived) { c.arrived = true; if (lobby) c.anim.wave = 2.2; }
