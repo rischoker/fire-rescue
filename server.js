@@ -70,8 +70,21 @@ function resetPlayerStats(p) {
   p.deck = []; p.gdeck = []; p.rdeck = []; p.sinceGolden = 0; p.q = null; clearTimeout(p.timer); clearTimeout(p.nextTimer);
 }
 
+// Suelta la pregunta pendiente de un jugador sin contarla: la persona atrapada "vuelve adentro" y otro la puede rescatar.
+// Se usa cuando el celular se desconecta, se reconecta con una pregunta a medias o el profe lo saca de la sala.
+// (Si no se suelta, esa persona queda colgada para siempre y la partida nunca termina: los "fantasmas".)
+function releaseQuestion(room, p) {
+  clearTimeout(p.timer); clearTimeout(p.nextTimer);
+  if (!p.q) return;
+  if (p.q.resident) room.spawned = Math.max(0, (room.spawned || 0) - 1);
+  toHost(room, { t: 'q_result', pid: p.id, qid: p.q.qid, correct: false, timedOut: true, silent: true });
+  p.q = null;
+}
+
 function nextQuestion(room, p) {
+  if (p.q) releaseQuestion(room, p);
   clearTimeout(p.nextTimer); clearTimeout(p.timer);
+  if (p.gone) return;
   if (room.state !== 'playing' || !p.ws || p.ws.readyState !== 1) { p.q = null; return; }
   if (room.paused) { p.waiting = true; return; }
   const cfg = room.cfg;
@@ -232,9 +245,10 @@ wss.on('connection', ws => {
     else if (ws.player) {
       const p = ws.player;
       if (p.ws === ws) {
-        p.ws = null; clearTimeout(p.timer); clearTimeout(p.nextTimer);
-        if (p.q) { if (p.q.resident) room.spawned--; toHost(room, { t: 'q_result', pid: p.id, qid: p.q.qid, correct: false, timedOut: true, silent: true }); p.q = null; }
+        p.ws = null; releaseQuestion(room, p);
         toHost(room, { t: 'player_update', p: publicPlayer(p) });
+        // en partida: si no vuelve en 45 s, sale de la escena (deja de ser un fantasma en la lista y en el podio)
+        if (room.state === 'playing') setTimeout(() => { if (!p.ws && room.state === 'playing' && room.players.get(p.id) === p) { p.gone = true; room.players.delete(p.id); toHost(room, { t: 'player_leave', pid: p.id }); } }, 45000);
         if (room.state === 'lobby') setTimeout(() => { if (!p.ws && room.state === 'lobby') { room.players.delete(p.id); toHost(room, { t: 'player_leave', pid: p.id }); } }, 20000);
       }
     }
@@ -257,6 +271,8 @@ function handle(ws, m) {
     const room = rooms.get(code);
     if (!room) return send(ws, { t: 'error', msg: 'No existe una sala con ese código.' });
     let p = m.pid && room.players.get(m.pid);
+    // el mismo estudiante volvió con otro navegador o pestaña: se reutiliza su jugador desconectado (mismo nombre)
+    if (!p && m.name) { const nm = String(m.name).trim().toLowerCase(); for (const o of room.players.values()) if (!o.ws && o.name.toLowerCase() === nm) { p = o; break; } }
     if (!p) {
       if (room.players.size >= 40) return send(ws, { t: 'error', msg: 'La sala está llena.' });
       const name = String(m.name || '').replace(/[<>]/g, '').trim().slice(0, 14) || 'Player';
@@ -273,7 +289,7 @@ function handle(ws, m) {
   }
   const room = ws.room; if (!room) return;
   if (ws.role === 'phone') {
-    const p = ws.player;
+    const p = ws.player; if (!p) return;
     if (m.t === 'setChar' && room.state === 'lobby') { p.char = String(m.char).slice(0, 20); toHost(room, { t: 'player_update', p: publicPlayer(p) }); }
     if (m.t === 'answer' && p.q && p.q.qid === m.qid) resolve(room, p, p.q.golden ? String(m.text || '').slice(0, 80) : m.choice, false, process.env.DEV && m.cheat != null ? !!m.cheat : null);
     if (m.t === 'react' && room.state !== 'playing') toHost(room, { t: 'react', pid: p.id, e: String(m.e).slice(0, 4) });
@@ -303,7 +319,7 @@ function handle(ws, m) {
       for (const p of room.players.values()) { resetPlayerStats(p); send(p.ws, { t: 'lobby' }); }
       for (const [id, p] of room.players) if (!p.ws) { room.players.delete(id); toHost(room, { t: 'player_leave', pid: id }); }
     }
-    if (m.t === 'kick') { const p = room.players.get(m.pid); if (p) { send(p.ws, { t: 'kicked' }); room.players.delete(m.pid); toHost(room, { t: 'player_leave', pid: m.pid }); } }
+    if (m.t === 'kick') { const p = room.players.get(m.pid); if (p) { releaseQuestion(room, p); p.gone = true; send(p.ws, { t: 'kicked' }); if (p.ws) p.ws.player = null; p.ws = null; room.players.delete(m.pid); toHost(room, { t: 'player_leave', pid: m.pid }); } }
     if (m.t === 'buzz') for (const p of room.players.values()) send(p.ws, { t: 'buzz', kind: String(m.kind || '') });
   }
 }
@@ -316,6 +332,6 @@ setInterval(() => {
     if (anyone) room.lastSeen = now;
     else if (now - room.lastSeen > 30 * 60 * 1000) rooms.delete(code);
   }
-}, 25000);
+}, 10000);   // latido cada 10 s: un celular que se apagó sin cerrar la conexión se detecta en ≤ 20 s
 
 server.listen(PORT, () => console.log('Fire Rescue en http://localhost:' + PORT));
