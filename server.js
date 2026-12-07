@@ -98,9 +98,11 @@ function nextQuestion(room, p) {
     options = idx.map(i => q.o[i]);
     q._order = idx;
   }
-  p.q = { q, golden, started: Date.now(), time, options, correctText, qid: rid() };
+  // ¿esta pregunta es una persona atrapada? (hasta completar las que eligió el profe; el servidor lleva la cuenta)
+  const resident = (room.spawned || 0) < (room.total || Infinity); if (resident) room.spawned = (room.spawned || 0) + 1;
+  p.q = { q, golden, started: Date.now(), time, options, correctText, qid: rid(), resident };
   send(p.ws, { t: 'question', qid: p.q.qid, golden, part: info.name, partKey: q.part, prompt: q.q, text: q.t || null, options, time, level: q.level });
-  toHost(room, { t: 'q_spawn', pid: p.id, qid: p.q.qid, time, golden });
+  toHost(room, { t: 'q_spawn', pid: p.id, qid: p.q.qid, time, golden, resident });
   p.timer = setTimeout(() => resolve(room, p, null, true), time * 1000 + 600);
 }
 
@@ -133,7 +135,10 @@ function resolve(room, p, answer, timedOut, forced) {
   if (golden) st.golden++;
   if (ok) st.saved = (st.saved || 0) + (golden ? 3 : 1);
   send(p.ws, { t: 'result', qid: cur.qid, correct: ok, timedOut: !!timedOut, answer: cur.correctText, explain: q.x || null, points: pts, total: st.points, streak: st.streak, saved: st.saved || 0 });
-  toHost(room, { t: 'q_result', pid: p.id, qid: cur.qid, correct: ok, golden, timedOut: !!timedOut, streak: st.streak, points: st.points });
+  toHost(room, { t: 'q_result', pid: p.id, qid: cur.qid, correct: ok, golden, timedOut: !!timedOut, streak: st.streak, points: st.points, resident: cur.resident });
+  // fin de partida decidido por el servidor: cuando todas las personas atrapadas tienen resultado.
+  // (antes dependía sólo de la pantalla; si el proyector perdía un mensaje por un corte de red, la partida no terminaba nunca)
+  if (cur.resident) { room.done = (room.done || 0) + 1; if (room.done >= room.total && !room.endTimer) room.endTimer = setTimeout(() => { room.endTimer = null; endGame(room); }, 3000); }
   p.nextTimer = setTimeout(() => nextQuestion(room, p), ok ? 1500 : 3200);
 }
 
@@ -153,7 +158,7 @@ function report(room, p) {
 
 function endGame(room, win) {
   if (room.state !== 'playing') return;
-  room.state = 'ended';
+  room.state = 'ended'; clearTimeout(room.endTimer); room.endTimer = null;
   const all = []; let ok = 0, tot = 0;
   for (const p of room.players.values()) {
     clearTimeout(p.timer); clearTimeout(p.nextTimer); p.q = null;
@@ -166,7 +171,8 @@ function endGame(room, win) {
   all.sort((a, b) => b.points - a.points);
   const team = { accuracy: teamAcc, correct: ok, total: tot, pass: FEEDBACK.PASS };
   all.forEach((r, i) => { r.rank = i + 1; const p = room.players.get(r.id); send(p.ws, { t: 'final', win, report: r, players: all.length, team }); });
-  toHost(room, { t: 'final', win, ranking: all, team });
+  room.lastFinal = { t: 'final', win, ranking: all, team };
+  toHost(room, room.lastFinal);
 }
 
 // ---------- Tabla global (Supabase vía servidor; si no hay Supabase, archivo local) ----------
@@ -227,7 +233,7 @@ wss.on('connection', ws => {
       const p = ws.player;
       if (p.ws === ws) {
         p.ws = null; clearTimeout(p.timer); clearTimeout(p.nextTimer);
-        if (p.q) { toHost(room, { t: 'q_result', pid: p.id, qid: p.q.qid, correct: false, timedOut: true, silent: true }); p.q = null; }
+        if (p.q) { if (p.q.resident) room.spawned--; toHost(room, { t: 'q_result', pid: p.id, qid: p.q.qid, correct: false, timedOut: true, silent: true }); p.q = null; }
         toHost(room, { t: 'player_update', p: publicPlayer(p) });
         if (room.state === 'lobby') setTimeout(() => { if (!p.ws && room.state === 'lobby') { room.players.delete(p.id); toHost(room, { t: 'player_leave', pid: p.id }); } }, 20000);
       }
@@ -243,6 +249,7 @@ function handle(ws, m) {
     else room = createRoom(ws);
     ws.room = room; ws.role = 'host';
     send(ws, { t: 'room', code: room.code, key: room.key, state: room.state, players: [...room.players.values()].map(publicPlayer) });
+    if (room.state === 'ended' && room.lastFinal) send(ws, room.lastFinal);   // el proyector se reconectó justo al terminar
     return;
   }
   if (m.t === 'join') {
@@ -277,6 +284,7 @@ function handle(ws, m) {
       const level = [...LEVELS, 'MIX'].includes(m.level) ? m.level : 'A2';
       room.cfg = { level, timeBase: Math.max(8, Math.min(60, +m.timeBase || 20)), golden: m.golden !== false };
       room.state = 'playing'; room.paused = false;
+      room.total = Math.max(5, Math.min(100, +m.total || 25)); room.spawned = 0; room.done = 0; clearTimeout(room.endTimer); room.endTimer = null; room.lastFinal = null;
       for (const p of room.players.values()) { resetPlayerStats(p); send(p.ws, { t: 'start', level }); }
       let i = 0; for (const p of room.players.values()) setTimeout(() => nextQuestion(room, p), 2500 + (i++) * 350);
     }
@@ -291,7 +299,7 @@ function handle(ws, m) {
     }
     if (m.t === 'end') endGame(room, typeof m.win === 'boolean' ? m.win : undefined);
     if (m.t === 'lobby') {
-      room.state = 'lobby';
+      room.state = 'lobby'; clearTimeout(room.endTimer); room.endTimer = null; room.lastFinal = null;
       for (const p of room.players.values()) { resetPlayerStats(p); send(p.ws, { t: 'lobby' }); }
       for (const [id, p] of room.players) if (!p.ws) { room.players.delete(id); toHost(room, { t: 'player_leave', pid: id }); }
     }

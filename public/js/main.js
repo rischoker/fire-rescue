@@ -45,6 +45,8 @@ function connect() {
   ws.onmessage = e => onMsg(JSON.parse(e.data));
 }
 setInterval(() => send({ t: 'ping' }), 20000);
+// si la pantalla pidió terminar y el servidor no respondió (corte de red), lo vuelve a pedir
+setInterval(() => { const g = state.game; if (state.mode === 'game' && g && g.ended && Date.now() - (g.endAt || 0) > 6000) { g.endAt = Date.now(); send({ t: 'end' }); } }, 3000);
 
 function onMsg(m) {
   if (m.t === 'room') {
@@ -116,7 +118,7 @@ loadTop();
 // ---------------------------------------------------------------- partida
 $('startBtn').onclick = () => {
   if (!state.players.size) { banner('No crew yet!', 'Scan the QR code with your phones'); return; }
-  send({ t: 'start', level: state.level, timeBase: state.tq, golden: state.gold });
+  send({ t: 'start', level: state.level, timeBase: state.tq, golden: state.gold, total: state.len });
   startGame();
 };
 function startGame() {
@@ -137,7 +139,7 @@ function onSpawn(m) {
   const g = state.game; if (!g || g.ended) return;
   const p = state.players.get(m.pid);
   let w = null;
-  if (g.spawned < g.total) {
+  if (m.resident !== false && g.spawned < g.total) {
     w = W.spawnResident({ pid: m.pid, time: m.time, golden: m.golden });
     if (w) {
       g.spawned++;
@@ -186,8 +188,9 @@ function onResult(m) {
     paintTrack();
   }
   updateHud();
-  if (g.saved + g.lost >= g.total && !g.ended) { g.ended = true; setTimeout(() => send({ t: 'end' }), 2500); banner(g.saved >= g.total * 0.8 ? 'Building cleared!' : 'Fire under control', `${g.saved} of ${g.total} people rescued`); }
+  if (g.saved + g.lost >= g.total && !g.ended) { g.ended = true; g.endAt = Date.now(); setTimeout(() => send({ t: 'end' }), 2500); banner(g.saved >= g.total * 0.8 ? 'Building cleared!' : 'Fire under control', `${g.saved} of ${g.total} people rescued`); }
 }
+window.__dbg = () => { const g = state.game; return g && { total: g.total, spawned: g.spawned, saved: g.saved, lost: g.lost, ended: g.ended, inq: g.qmap.size, res: W.windows.filter(w => w.resident).length, players: state.players.size }; };
 function dropHelp(w) { if (w.label) { w.label.remove(); w.label = null; } }
 function paintTrack() {
   const els = $('track').children, g = state.game;
