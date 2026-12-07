@@ -535,9 +535,11 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   const lobbyLight = new THREE.SpotLight(0xffe2c0, 260, 30, 0.36, 0.7, 1.6); lobbyLight.position.set(19, 6, 9); lobbyLight.target.position.set(11, 1, 2); scene.add(lobbyLight, lobbyLight.target);
   const nozzleMat = new THREE.MeshStandardMaterial({ color: 0x9a9a9a, metalness: .9, roughness: .3 });
   const hoseMat = new THREE.MeshStandardMaterial({ color: 0x8a7a55, roughness: .8 });
-  const ENTRY = [12.6, -8.5];
-  // huella del camión en el suelo (con margen para el cuerpo del bombero)
-  const TRUCK_BOX = { x0: 13.34 - 0.6, x1: 16.26 + 0.6, z0: -13.1 - 0.6, z1: -4.8 + 0.6 };
+  // huella del camión en el suelo, en coordenadas del camión (con margen para el cuerpo del bombero)
+  const TRUCK_BOX = { x0: -1.46 - 0.6, x1: 1.46 + 0.6, z0: -0.6 - 0.6, z1: 7.7 + 0.6 };
+  const _tl = new THREE.Vector3();
+  const toTruck = (x, z) => { _tl.set(x, 0, z); truck.worldToLocal(_tl); return [_tl.x, _tl.z]; };
+  const fromTruck = (x, z) => { const v = truck.localToWorld(new THREE.Vector3(x, 0, z)); return [v.x, v.z]; };
   function segHitsBox(ax, az, bx, bz, B) {
     let t0 = 0, t1 = 1; const dx = bx - ax, dz = bz - az;
     for (const [p, q] of [[-dx, ax - B.x0], [dx, B.x1 - ax], [-dz, az - B.z0], [dz, B.z1 - az]]) {
@@ -546,13 +548,14 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     }
     return t1 - t0 > 1e-4;
   }
-  function aroundTruck(px, pz, tx, tz) {
+  function aroundTruck(wpx, wpz, wtx, wtz) {
+    const [px, pz] = toTruck(wpx, wpz), [tx, tz] = toTruck(wtx, wtz);
     const B = TRUCK_BOX, inside = (x, z) => x > B.x0 && x < B.x1 && z > B.z0 && z < B.z1;
     if (inside(px, pz) || inside(tx, tz) || !segHitsBox(px, pz, tx, tz, B)) return null;
     const m = 0.05, corners = [[B.x0 - m, B.z1 + m], [B.x1 + m, B.z1 + m], [B.x0 - m, B.z0 - m], [B.x1 + m, B.z0 - m]];
     let best = null, bd = Infinity;
     for (const k of corners) { if (segHitsBox(px, pz, k[0], k[1], B)) continue; const d = Math.hypot(k[0] - px, k[1] - pz) + Math.hypot(tx - k[0], tz - k[1]); if (d < bd) { bd = d; best = k; } }
-    return best;
+    return best && fromTruck(best[0], best[1]);
   }   // los bomberos bajan del camión y caminan a su puesto
   function addCrew(id, unit) {
     const i = crew.length; if (i >= CREW_SPOTS.length) return null;
@@ -577,14 +580,16 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     crew.push(c); return c;
   }
   const _hv = new THREE.Vector3(), _hv2 = new THREE.Vector3();
+  // la manguera se apoya en el piso: ningún punto de la curva queda por debajo de su radio
+  function onGround(curve, r) { return new THREE.CatmullRomCurve3(curve.getPoints(40).map(p => { p.y = Math.max(p.y, r + 0.004); return p; })); }
   function rebuildHose(c) {
     // manguera del camión a la boquilla, siguiendo al bombero
     c.nozzle.updateMatrixWorld(true);
     const end = _hv.set(0, 0, -0.22).applyMatrix4(c.nozzle.matrixWorld).clone();
     const back = _hv2.set(0, 0, -0.75).applyMatrix4(c.nozzle.matrixWorld).clone(); back.y = Math.max(0.35, back.y - 0.45);
-    const p = c.mesh.position, start = new THREE.Vector3(13.4, 0.07, -9.6 + c.idx * 0.25);
+    const p = c.mesh.position, start = atTruck(13.4, 0.07, -9.6 + c.idx * 0.25);
     const curve = new THREE.CatmullRomCurve3([start, new THREE.Vector3(lerp(start.x, p.x, .5), 0.06, lerp(start.z, p.z, .5) + (c.idx % 2 ? 1.2 : -1.2)), new THREE.Vector3(p.x - 0.5, 0.07, p.z - 0.5), back, end]);
-    c.hose.geometry.dispose(); c.hose.geometry = new THREE.TubeGeometry(curve, 48, 0.042, 6);
+    c.hose.geometry.dispose(); c.hose.geometry = new THREE.TubeGeometry(onGround(curve, 0.042), 48, 0.042, 6);
   }
   function setLook(c, unit) {
     if (c.unit === unit) return; c.unit = unit;
@@ -622,7 +627,11 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   function crewWorldPos(c) { return c.mesh.position.clone(); }
 
   // ---------- camión con escalera aérea (cuerpo simple + barra de luces + escalera articulada)
-  const truck = new THREE.Group(); truck.position.set(14.8, 0, -12.5); scene.add(truck);
+  // el camión va en diagonal (ocupa más pantalla en el lobby); atTruck() pasa un punto del montaje recto al diagonal
+  const TRUCK_YAW = 0.45;
+  const truck = new THREE.Group(); truck.position.set(14.8, 0, -12.5); truck.rotation.y = TRUCK_YAW; scene.add(truck); truck.updateMatrixWorld(true);
+  const atTruck = (wx, wy, wz) => truck.localToWorld(new THREE.Vector3(wx - 14.8, wy, wz + 12.5));
+  const ENTRY = (() => { const v = atTruck(12.6, 0, -8.5); return [v.x, v.z]; })();   // los bomberos bajan por el costado del camión
   const paint = new THREE.MeshStandardMaterial({ color: 0x8a0a08, roughness: .35, metalness: .35, envMapIntensity: 1.5 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: .15, metalness: 1 });
   const darkM = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: .8 });
@@ -634,7 +643,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   for (const [x, z] of [[-1.15, 5.6], [1.15, 5.6], [-1.15, -2.5], [1.15, -2.5], [-1.15, -4], [1.15, -4]]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(.55, .55, .45, 20), darkM); w.rotation.z = Math.PI / 2; w.position.set(x, .55, z); truck.add(w); }
   const barR = new THREE.Mesh(new THREE.BoxGeometry(1.0, .15, .3), new THREE.MeshBasicMaterial({ color: 0xff2030 })); barR.position.set(-.6, 3.12, 6.6); truck.add(barR);
   const barB = new THREE.Mesh(new THREE.BoxGeometry(1.0, .15, .3), new THREE.MeshBasicMaterial({ color: 0x3060ff })); barB.position.set(.6, 3.12, 6.6); truck.add(barB);
-  sirenR.position.set(14.2, 3.4, -5.7); sirenB.position.set(15.4, 3.4, -5.7);
+  sirenR.position.copy(atTruck(14.2, 3.4, -5.7)); sirenB.position.copy(atTruck(15.4, 3.4, -5.7));
   // escalera
   const turret = new THREE.Group(); turret.position.set(0, 2.75, -3.6); truck.add(turret);
   const boom = new THREE.Group(); turret.add(boom);
@@ -707,8 +716,8 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
       const front = cyl(0.065, 0.065, 0.16, M.red, 12); front.rotation.x = Math.PI / 2; front.position.set(0, 0.36, 0.15); h.add(front);
       h.traverse(o => { if (o.isMesh) o.castShadow = hi; }); scene.add(h);
       if (hooked) {
-        const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(x + 0.23, 0.56, z), new THREE.Vector3(x + 0.8, 0.12, z + 0.3), new THREE.Vector3(x + 3.5, 0.06, z - 1.5), new THREE.Vector3(13.6, 0.08, -11.5), new THREE.Vector3(13.6, 1.0, -12.2)]);
-        scene.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 50, 0.06, 8), new THREE.MeshStandardMaterial({ color: 0xc9b98a, roughness: 0.75 })));
+        const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(x + 0.23, 0.56, z), new THREE.Vector3(x + 0.8, 0.12, z + 0.3), new THREE.Vector3(x + 3.5, 0.06, z - 1.5), atTruck(13.6, 0.08, -11.5), atTruck(13.6, 1.0, -12.2)]);
+        scene.add(new THREE.Mesh(new THREE.TubeGeometry(onGround(curve, 0.06), 50, 0.06, 8), new THREE.MeshStandardMaterial({ color: 0xc9b98a, roughness: 0.75 })));
       }
     };
     hydrant(6.1, -9.5, true); hydrant(6.1, 9.0, false);
@@ -722,7 +731,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     };
     for (const [x, z] of [[17.4, 7.4], [18.3, 3.5], [18.3, -0.5], [18.3, -4.5], [18.3, -8.5], [12.6, 8.0], [11.8, 9.6], [7.2, 11.5]]) cone(x, z);
     // extintor en el suelo junto al camión
-    const ex = makeProp('extinguisher'); ex.rotation.x = Math.PI; ex.position.set(13.2, 0.56, -4.8); scene.add(ex);
+    const ex = makeProp('extinguisher'); ex.rotation.x = Math.PI; ex.position.copy(atTruck(13.2, 0.56, -4.8)); scene.add(ex);
   }
   // ---------- modelo 3D del camión (reemplaza la carrocería hecha por código; la escalera aérea sigue siendo nuestra)
   let LADDER_REST = { ext: 0.56, yaw: 0, pitch: 0.035 };   // recogida sobre la cabina, como en los camiones reales
@@ -743,7 +752,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     // destellos rojo/azul sobre las balizas del modelo
     frontFlash = [-0.84, 0.84].map((x, i) => { const f = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), new THREE.MeshBasicMaterial({ color: i ? 0x3060ff : 0xff2030 })); f.position.set(x, 3.08, 7.27); truck.add(f); return f; });
     const rear = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8), new THREE.MeshBasicMaterial({ color: 0x3060ff })); rear.position.set(0, 3.05, -0.31); truck.add(rear); frontFlash.push(rear);
-    sirenR.position.set(14.0, 3.5, -5.2); sirenB.position.set(15.6, 3.5, -5.2);
+    sirenR.position.copy(atTruck(14.0, 3.5, -5.2)); sirenB.position.copy(atTruck(15.6, 3.5, -5.2));
   }
   const ladderState = { ext: LADDER_REST.ext, extT: LADDER_REST.ext, yaw: 0, yawT: 0, pitch: LADDER_REST.pitch, pitchT: LADDER_REST.pitch, busy: 0, target: null };
   function aimLadderAt(win) {
@@ -982,10 +991,9 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     // cámara
     cam.pos.lerp(cam.tPos, 1 - Math.exp(-dt * 0.9)); cam.look.lerp(cam.tLook, 1 - Math.exp(-dt * 0.9)); cam.fov = lerp(cam.fov, cam.tFov, 1 - Math.exp(-dt));
     cam.shake = Math.max(0, cam.shake - dt * 1.5);
-    camera.position.copy(cam.pos).add(tmpV.set(Math.sin(t * 0.31) * 0.25, Math.sin(t * 0.47) * 0.12, Math.cos(t * 0.23) * 0.2));
-    if (cam.shake) camera.position.add(tmpV.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(cam.shake * 0.12));
+    camera.position.copy(cam.pos);   // cámara fija (sin bamboleo ni sacudidas)
     camera.fov = cam.fov; camera.updateProjectionMatrix(); camera.lookAt(cam.look);
-    if (state.mode === 'final') { const k = Math.min(state.ft, 14) / 14; camera.position.lerp(cam.look, k * 0.14); camera.position.y += Math.sin(t * 0.25) * 0.05; camera.lookAt(cam.look); }
+    if (state.mode === 'final') { const k = Math.min(state.ft, 14) / 14; camera.position.lerp(cam.look, k * 0.14); camera.lookAt(cam.look); }
     if (state.camOverride) { camera.position.copy(state.camOverride[0]); camera.lookAt(state.camOverride[1]); }
     if (composer) composer.render(); else renderer.render(scene, camera);
   }

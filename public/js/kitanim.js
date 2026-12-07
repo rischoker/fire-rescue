@@ -14,7 +14,7 @@ const wp = (o, v = new THREE.Vector3()) => o.getWorldPosition(v);
 // Sin bailes ni poses hechas por código: de pie, firmes y con la herramienta en la mano (como foto de cuadrilla).
 // Cuando haya clips de Meshy para el podio (Victory_Cheer, Hand_on_Hip_Gesture…), se ponen aquí.
 // Clips de Mixamo elegidos por Leonardo. Podio si ganan / si pierden (la pose la decide main.js según el premio).
-const POSE_CLIP_WIN = { hero: 'Victory', victory: 'Silly_Dancing', salute: 'Salute', crossed: 'Idle_1', cheer: 'Victory', point: 'Pointing' };
+const POSE_CLIP_WIN = { hero: 'Victory', victory: 'Silly_Dancing', salute: 'Salute', crossed: 'Idle', cheer: 'Victory', point: 'Pointing' };
 const POSE_CLIP_LOSE = { hero: 'Wiping_Sweat', victory: 'Sad_Idle', salute: 'Salute', crossed: 'Defeat', cheer: 'Kneeling', point: 'Sitting_Disbelief' };
 // clips en los que la mano derecha está ocupada: la herramienta se guarda
 const BUSY_CLIPS = new Set(['Salute', 'Pointing', 'Silly_Dancing', 'Wiping_Sweat', 'Sitting_Disbelief', 'Kneeling', 'Defeat']);
@@ -86,8 +86,8 @@ export class KitAnim {
     }
     if (clip && H.has(clip)) H.play(clip); else H.move(speed);
     // gestos al azar en el lobby (clips reales)
-    // en el lobby alterna los dos "de pie" que eligió Leonardo (Idle largo e Idle_1)
-    if (this.mode === 'idle' && !this.pose && speed < 0.1 && this.wave <= 0) {
+    // (Idle_1 tiene las manos atrás —descanso militar— y con la herramienta se ve raro: no se alterna)
+    if (false && this.mode === 'idle' && !this.pose && speed < 0.1 && this.wave <= 0) {
       if (this.fidget) {
         if ((this.fidgetT -= dt) <= 0) { this.fidget = null; this.nextFidget = 6 + Math.random() * 8; }
       } else if ((this.nextFidget -= dt) <= 0) {

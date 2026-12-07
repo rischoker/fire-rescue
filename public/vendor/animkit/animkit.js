@@ -13,7 +13,7 @@
  */
 import * as THREE from 'three';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 
 /* ------------------------------------------------------------------ */
 /* Catálogo de nombres estándar                                         */
@@ -160,15 +160,25 @@ export function remapClip(clip, targetRoot, extraMap = {}) {
 }
 
 /** Quita el avance horizontal de la cadera (root motion) para que el juego controle la posición. */
-export function makeInPlace(clip, rootBoneName) {
+/**
+ * Quita el avance de la cadera (el personaje camina en su sitio) y conserva el sube y baja.
+ * `up` = el eje vertical del mundo expresado en el espacio del padre de la cadera. Hace falta cuando el esqueleto
+ * viene rotado (p. ej. Mixamo exportado desde Blender: la altura de la cadera queda en su eje Z local).
+ * Sin `up` se asume Y arriba (como antes).
+ */
+export function makeInPlace(clip, rootBoneName, up) {
   const tracks = clip.tracks.map((t) => {
     const p = THREE.PropertyBinding.parseTrackName(t.name);
     if (p.propertyName !== 'position') return t;
     const isRoot = rootBoneName ? p.nodeName === rootBoneName : boneId(p.nodeName) === 'hips';
     if (!isRoot) return t;
     const nt = t.clone();
-    const v = nt.values, x0 = v[0], z0 = v[2];
-    for (let i = 0; i < v.length; i += 3) { v[i] = x0; v[i + 2] = z0; }
+    const v = nt.values, x0 = v[0], y0 = v[1], z0 = v[2];
+    if (!up) { for (let i = 0; i < v.length; i += 3) { v[i] = x0; v[i + 2] = z0; } return nt; }
+    for (let i = 0; i < v.length; i += 3) {   // sólo queda la parte vertical del movimiento
+      const k = (v[i] - x0) * up.x + (v[i + 1] - y0) * up.y + (v[i + 2] - z0) * up.z;
+      v[i] = x0 + up.x * k; v[i + 1] = y0 + up.y * k; v[i + 2] = z0 + up.z * k;
+    }
     return nt;
   });
   return new THREE.AnimationClip(clip.name, clip.duration, tracks);
@@ -226,11 +236,24 @@ export class Animator {
     this.mixer.addEventListener('finished', (e) => this._onFinished(e.action));
   }
 
+  // eje vertical del mundo en el espacio del padre de la cadera (para makeInPlace con esqueletos rotados)
+  _hipsUp() {
+    if (this._up !== undefined) return this._up;
+    let hips = null;
+    this.root.traverse((o) => { if (!hips && o.isBone && boneId(o.name) === 'hips') hips = o; });
+    if (!hips || !hips.parent) return (this._up = null);
+    this.root.updateMatrixWorld(true);
+    const q = new THREE.Quaternion(); hips.parent.getWorldQuaternion(q);
+    const rq = new THREE.Quaternion(); this.root.getWorldQuaternion(rq);   // relativo al personaje, no a hacia dónde mira
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(rq).applyQuaternion(q.invert()).normalize();
+    return (this._up = Math.abs(up.y) > 0.999 ? null : up);
+  }
+
   /** Añade clips (p. ej. de un pack de animaciones compartido). */
   addClips(clips, map = {}) {
     const prep = (c) => {
       let clip = this.opts.remap ? remapClip(c, this.root, this.opts.boneMap) : c;
-      if (this.opts.inPlace ?? true) clip = makeInPlace(clip);
+      if (this.opts.inPlace ?? true) clip = makeInPlace(clip, null, this._hipsUp());
       return clip;
     };
     const prepared = clips.map(prep);
