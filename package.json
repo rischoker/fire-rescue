@@ -1,0 +1,17 @@
+{
+  "name": "fire-rescue",
+  "version": "1.0.0",
+  "description": "Fire Rescue – EFL rescue game (Rischoker Arcade)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "questions": "python3 tools/build-questions.py"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "qrcode": "^1.5.4",
+    "three": "^0.169.0",
+    "ws": "^8.22.0"
+  },
+  "engines": { "node": ">=18" }
+}
