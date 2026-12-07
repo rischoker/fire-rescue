@@ -511,7 +511,8 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     ffTemplate = makeRiggedTemplate(FF.old.scene);
     ffTemplate.traverse(o => { if (o.isMesh) { o.castShadow = hi; } });
   }
-  const KIT_SCALE = 1.09;
+  // que el bombero mida 1.86 m sea cual sea el modelo (Meshy lo dejaba en 1.70; Mixamo lo deja en su tamaño)
+  const KIT_SCALE = KIT ? 1.86 / Math.max(0.5, new THREE.Box3().setFromObject(FF.kit.scene).getSize(new THREE.Vector3()).y) : 1;
   const crew = [];   // bomberos en la calle (uno por jugador, hasta 6 visibles)
   const CREW_SPOTS = [[9.2, -3.2], [8.4, 1.8], [10.4, 4.6], [9.8, -7.4], [11.2, 0.2], [8.8, 7.6]];
   // lobby: dos filas escalonadas, perpendiculares a la cámara (cada bombero con su placa visible)
@@ -564,7 +565,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     // boquilla: va pegada al pecho, las manos la sostienen por IK
     const ng = new THREE.CylinderGeometry(0.03, 0.055, 0.44, 12); ng.rotateX(Math.PI / 2);
     const noz = new THREE.Mesh(ng, nozzleMat); anim.nozzle = noz;
-    if (KIT) { noz.position.set(-0.03, 1.08, 0.36); body.add(noz); } else { noz.position.set(0.03, -0.24, 0.42); anim.B.chest.add(noz); }
+    if (KIT) { noz.position.set(-0.03, 1.12 / KIT_SCALE, 0.4 / KIT_SCALE); body.add(noz); } else { noz.position.set(0.03, -0.24, 0.42); anim.B.chest.add(noz); }
     const tip = new THREE.Object3D(); tip.position.z = 0.24; noz.add(tip);
     scene.add(m);
     const [x, z] = CREW_SPOTS[i];
@@ -941,7 +942,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
       const calm = lobby || finale;
       c.anim.mode = calm ? 'idle' : 'hose'; c.nozzle.visible = c.hose.visible = !calm;
       c.anim.pose = finale && speed < 0.2 && dist < 0.3 ? c.pose : null;
-      c.prop.visible = calm && !(c.anim.pose && (KIT ? KIT_BUSY : BUSY_HAND).has(c.anim.pose)) && !(KIT && c.anim.fidget === 'Agree_Gesture');
+      c.prop.visible = calm && !(KIT ? c.anim.handBusy : c.anim.pose && BUSY_HAND.has(c.anim.pose));
       c.anim.won = state.won !== false;
       const pitchT = aim ? clamp(Math.atan2(aim.world.y - 1.2, Math.hypot(aim.world.x - p.x, aim.world.z - p.z)) * 0.8, 0, 0.75) : -0.25;
       c.anim.aimPitch = lerp(c.anim.aimPitch, pitchT, 1 - Math.exp(-dt * 4));

@@ -13,8 +13,11 @@ const wp = (o, v = new THREE.Vector3()) => o.getWorldPosition(v);
 // pose de la pantalla final → clip de Meshy (si ganaron / si perdieron). null = pose por IK sobre Idle.
 // Sin bailes ni poses hechas por código: de pie, firmes y con la herramienta en la mano (como foto de cuadrilla).
 // Cuando haya clips de Meshy para el podio (Victory_Cheer, Hand_on_Hip_Gesture…), se ponen aquí.
-const POSE_CLIP_WIN = {};
-const POSE_CLIP_LOSE = {};
+// Clips de Mixamo elegidos por Leonardo. Podio si ganan / si pierden (la pose la decide main.js según el premio).
+const POSE_CLIP_WIN = { hero: 'Victory', victory: 'Silly_Dancing', salute: 'Salute', crossed: 'Idle_1', cheer: 'Victory', point: 'Pointing' };
+const POSE_CLIP_LOSE = { hero: 'Wiping_Sweat', victory: 'Sad_Idle', salute: 'Salute', crossed: 'Defeat', cheer: 'Kneeling', point: 'Sitting_Disbelief' };
+// clips en los que la mano derecha está ocupada: la herramienta se guarda
+const BUSY_CLIPS = new Set(['Salute', 'Pointing', 'Silly_Dancing', 'Wiping_Sweat', 'Sitting_Disbelief', 'Kneeling', 'Defeat']);
 const POSE_LOSE_IK = {};
 const NO_IK_POSES = true;
 // poses con la mano derecha ocupada (la herramienta se guarda)
@@ -34,7 +37,7 @@ const IK_POSES = {
 
 // El "Idle" de Meshy gira todo el cuerpo hasta ~80° mirando alrededor: en el lobby y el podio deben mirar al frente.
 // Se reduce el giro de la cadera (sólo el eje vertical) de estos clips; los bailes quedan como vienen.
-const YAW_KEEP = { Idle: 0.15, Alert: 0.4, Agree_Gesture: 0.5 };
+const YAW_KEEP = {};   // (los clips de Mixamo ya miran al frente)
 const tamed = new WeakMap();
 function tameClips(clips) {
   if (tamed.has(clips)) return tamed.get(clips);
@@ -59,7 +62,7 @@ export class KitAnim {
   constructor(obj, clips) {
     this.obj = obj;
     clips = tameClips(clips);
-    this.hero = AnimKit.attach(obj, clips, { speeds: { walk: 1.45, run: 3.9 }, fade: 0.3 });
+    this.hero = AnimKit.attach(obj, clips, { speeds: { walk: 1.4, run: 3.9 }, fade: 0.3 });
     const find = n => { let b = null; obj.traverse(o => { if (!b && o.isBone && o.name.replace(/^mixamorig:?/, '') === n) b = o; }); return b; };
     this.B = {};
     for (const n of ['Hips', 'Spine2', 'Neck', 'Head']) this.B[n] = find(n);
@@ -75,19 +78,21 @@ export class KitAnim {
   update(dt, speed) {
     const H = this.hero; this.t += dt;
     this.wave = Math.max(0, this.wave - dt); this.cheer = Math.max(0, this.cheer - dt); this.sad = Math.max(0, this.sad - dt);
-    let ikPose = null, clip = null;
+    let ikPose = null, clip = null; this.handBusy = false;
     if (this.pose) {
       clip = (this.won ? POSE_CLIP_WIN : POSE_CLIP_LOSE)[this.pose];
+      this.handBusy = BUSY_CLIPS.has(clip);
       ikPose = clip || NO_IK_POSES ? null : (!this.won && POSE_LOSE_IK[this.pose]) || this.pose;
     }
     if (clip && H.has(clip)) H.play(clip); else H.move(speed);
     // gestos al azar en el lobby (clips reales)
-    if (false && this.mode === 'idle' && !this.pose && speed < 0.1 && this.wave <= 0) {   // gestos al azar desactivados: de pie y firmes
+    // en el lobby alterna los dos "de pie" que eligió Leonardo (Idle largo e Idle_1)
+    if (this.mode === 'idle' && !this.pose && speed < 0.1 && this.wave <= 0) {
       if (this.fidget) {
-        if ((this.fidgetT -= dt) <= 0) { if (this.fidget === 'Agree_Gesture') H.stopAction(); this.fidget = null; this.nextFidget = 4 + Math.random() * 6; }
+        if ((this.fidgetT -= dt) <= 0) { this.fidget = null; this.nextFidget = 6 + Math.random() * 8; }
       } else if ((this.nextFidget -= dt) <= 0) {
-        this.fidget = Math.random() < 0.55 ? 'Alert' : 'Agree_Gesture';
-        if (H.has(this.fidget)) { H.action(this.fidget); this.fidgetT = this.fidget === 'Alert' ? 4 : 3.2; } else this.fidget = null;
+        this.fidget = 'Idle_1';
+        if (H.has(this.fidget)) { H.action(this.fidget); this.fidgetT = 4; } else this.fidget = null;
       }
     } else if (this.fidget) { H.stopAction(); this.fidget = null; }
     H.update(dt);
