@@ -6,7 +6,10 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { makeRiggedTemplate, FirefighterAnim, cloneRigged } from './rig.js';
+import { KitAnim, KIT_BUSY } from './kitanim.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -320,6 +323,52 @@ const GRIP = {
   extinguisher: { dir: [0.56, -0.82, 0.08], at: 0.0 },    // cuelga de la manija
   medbag: { dir: [0.56, -0.82, 0.0], at: 0.0 },
 };
+// agarre en la mano de Mixamo (espacio del hueso de la mano; dedos hacia +Y, palma hacia +Z)
+// world = hacia dónde apunta la herramienta en el espacio del bombero (se mantiene así aunque la mano se mueva, como algo que cuelga del puño)
+const KIT_GRIP = {
+  axe: { pos: [0, 0.075, 0.03], world: [0, 1, 0.3], at: 0.5 },          // agarrada bajo la cabeza, el mango junto a la pierna
+  halligan: { pos: [0, 0.075, 0.03], world: [0, 1, 0.3], at: 0.64 },
+  pike: { pos: [0, 0.075, 0.03], world: [0, 1, 0.06], at: 0.62 },       // como bastón
+  extinguisher: { pos: [0, 0.07, 0.03], world: [0, -1, 0], at: 0.0 },   // cuelga de la manija
+  medbag: { pos: [0, 0.07, 0.03], world: [0, -1, 0], at: 0.0 },
+};
+const _pq = new THREE.Quaternion(), _pd = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0);
+// casco y cara del modelo de Meshy (textura "head"): el casco se tiñe por unidad; la cara recibe tono de piel y vello facial.
+// Zonas en la textura (uv): casco u<0.5, v<0.36; cara u<0.645, v>0.37 (boca 0.33/0.765, mentón 0.86, orejas u 0.11 y 0.55)
+function headMaterial(base, look, helmetHex) {
+  const m = base.clone();
+  const U = { uSkin: { value: new THREE.Color(...look.skin) }, uHair: { value: new THREE.Color(...look.hair) }, uBeard: { value: new THREE.Vector4(...look.beard) },
+    uTint: { value: new THREE.Color(helmetHex || '#000') }, uHasTint: { value: helmetHex ? 1 : 0 } };
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, U);
+    sh.fragmentShader = 'uniform vec3 uSkin, uHair, uTint; uniform vec4 uBeard; uniform float uHasTint;\nfloat fhash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }\n' +
+      sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      { vec2 uv = vMapUv; vec3 c = diffuseColor.rgb;
+        float face = step(uv.x, .645) * step(.368, uv.y);
+        float helmet = step(uv.x, .5) * step(uv.y, .36);
+        if (uHasTint > .5 && helmet > .5) {
+          float l = dot(c, vec3(.299,.587,.114)); float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)); float sat = mx > .001 ? (mx - mn) / mx : 0.;
+          float keep = max(smoothstep(.25, .45, sat) * smoothstep(.1, .25, l), smoothstep(.4, .6, l));
+          c = mix(c, uTint * clamp(.3 + l * 3.2, 0., 1.7), 1. - keep);
+        }
+        if (face > .5) {
+          c *= uSkin;
+          float du = abs(uv.x - .33), v = uv.y;
+          float lips = (1. - smoothstep(.045, .058, du)) * smoothstep(.746, .752, v) * (1. - smoothstep(.776, .784, v));
+          float must = (1. - smoothstep(.058, .072, du)) * smoothstep(.706, .716, v) * (1. - smoothstep(.746, .752, v));
+          float chin = (1. - smoothstep(.045, .06, du)) * smoothstep(.778, .786, v) * (1. - smoothstep(.858, .872, v));
+          float top = .745 - du * .5, bot = .878 - du * .42;
+          float full = (1. - smoothstep(.2, .225, du)) * smoothstep(top - .008, top + .008, v) * (1. - smoothstep(bot - .01, bot + .01, v));
+          float mm = max(max(uBeard.x * must, uBeard.y * chin), uBeard.z * max(full, max(must, chin))) * (1. - lips);
+          float n = fhash(floor(uv * 900.)), n2 = fhash(floor(uv * 150.));
+          float hairA = mm * (.72 + .28 * n) * (.85 + .15 * n2), stub = uBeard.w * full * (1. - lips) * (.25 + .3 * n);
+          c = mix(c, uHair, clamp(max(hairA, stub), 0., 1.));
+        }
+        diffuseColor.rgb = c; }`);
+  };
+  m.customProgramCacheKey = () => 'kithead';
+  return m;
+}
 const UNIT_PROP = { Engine: 'axe', Ladder: 'halligan', Rescue: 'extinguisher', Squad: 'pike', Hazmat: 'axe', Medic: 'medbag' };
 // poses en las que la mano derecha está ocupada (la herramienta se oculta)
 const BUSY_HAND = new Set(['point', 'crossed', 'hips', 'victory']);
@@ -377,9 +426,15 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   // ---------- modelos
   const loader = new GLTFLoader();
   let loaded = 0; const prog = () => onProgress && onProgress(++loaded / 3);
-  const [bGltf, fGltf, tGltf] = await Promise.all([
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  // bombero: el animado con AnimKit (clips de Meshy); si no carga (o ?rig=old), el de esqueleto por código
+  const loadFF = async () => {
+    if (!/rig=old/.test(location.search)) try { const g = await loader.loadAsync('/assets/firefighter_anim.glb'); if (g.animations.length) return { kit: g }; } catch { }
+    return { old: await loader.loadAsync('/assets/firefighter.glb') };
+  };
+  const [bGltf, FF, tGltf] = await Promise.all([
     loader.loadAsync('/assets/building.glb').then(g => (prog(), g)),
-    loader.loadAsync('/assets/firefighter.glb').then(g => (prog(), g)),
+    loadFF().then(g => (prog(), g)),
     loader.loadAsync('/assets/truck.glb').then(g => (prog(), g)).catch(() => null),
   ]);
   const WIN = await fetch('/assets/windows.json').then(r => r.json());
@@ -446,9 +501,17 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
 
   // ---------- bomberos
   // esqueleto procedural (ver rig.js): una plantilla con huesos, clonada por jugador
-  fGltf.scene.traverse(o => { if (o.isMesh) { o.castShadow = hi; o.material = o.material.clone(); o.material.envMapIntensity = 0.8; } });
-  const ffTemplate = makeRiggedTemplate(fGltf.scene);
-  ffTemplate.traverse(o => { if (o.isMesh) { o.castShadow = hi; } });
+  const KIT = !!FF.kit;
+  let ffTemplate;
+  if (KIT) {
+    // modelo de Meshy (1.70 m): se escala para que mida como el bombero original
+    FF.kit.scene.traverse(o => { if (o.isMesh) { o.castShadow = hi; o.frustumCulled = false; o.material.envMapIntensity = 0.8; } });
+  } else {
+    FF.old.scene.traverse(o => { if (o.isMesh) { o.castShadow = hi; o.material = o.material.clone(); o.material.envMapIntensity = 0.8; } });
+    ffTemplate = makeRiggedTemplate(FF.old.scene);
+    ffTemplate.traverse(o => { if (o.isMesh) { o.castShadow = hi; } });
+  }
+  const KIT_SCALE = 1.09;
   const crew = [];   // bomberos en la calle (uno por jugador, hasta 6 visibles)
   const CREW_SPOTS = [[9.2, -3.2], [8.4, 1.8], [10.4, 4.6], [9.8, -7.4], [11.2, 0.2], [8.8, 7.6]];
   // lobby: dos filas escalonadas, perpendiculares a la cámara (cada bombero con su placa visible)
@@ -475,20 +538,22 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   function addCrew(id, unit) {
     const i = crew.length; if (i >= CREW_SPOTS.length) return null;
     const m = new THREE.Group();
-    const body = cloneRigged(ffTemplate); m.add(body);
-    const anim = new FirefighterAnim(body);
+    const body = KIT ? SkeletonUtils.clone(FF.kit.scene) : cloneRigged(ffTemplate); m.add(body);
+    if (KIT) body.scale.setScalar(KIT_SCALE);
+    const anim = KIT ? new KitAnim(body, FF.kit.animations) : new FirefighterAnim(body);
     const prop = new THREE.Group(); anim.B.handR.add(prop); anim.holding = true;
     m.position.set(ENTRY[0] + rnd(-.5, .5), 0, ENTRY[1] + rnd(-.5, .5));
     // boquilla: va pegada al pecho, las manos la sostienen por IK
     const ng = new THREE.CylinderGeometry(0.03, 0.055, 0.44, 12); ng.rotateX(Math.PI / 2);
-    const noz = new THREE.Mesh(ng, nozzleMat); noz.position.set(0.03, -0.24, 0.42); anim.B.chest.add(noz); anim.nozzle = noz;
+    const noz = new THREE.Mesh(ng, nozzleMat); anim.nozzle = noz;
+    if (KIT) { noz.position.set(-0.03, 1.08, 0.36); body.add(noz); } else { noz.position.set(0.03, -0.24, 0.42); anim.B.chest.add(noz); }
     const tip = new THREE.Object3D(); tip.position.z = 0.24; noz.add(tip);
     scene.add(m);
     const [x, z] = CREW_SPOTS[i];
     const c = { id, mesh: m, body, anim, prop, nozzle: noz, tip, aim: null, spray: 0, hose: null, spot: [x, z], idx: i, arrived: false, hoseT: 0 };
+    c.face = faceLook(id);
+    if (!KIT) body.traverse(o => { if (o.isSkinnedMesh && o.userData.part === 11) o.material = faceMaterial(o.material, c.face); });
     setLook(c, unit || 'Engine');
-    const face = faceLook(id); c.face = face;
-    body.traverse(o => { if (o.isSkinnedMesh && o.userData.part === 11) o.material = faceMaterial(o.material, face); });
     c.hose = new THREE.Mesh(new THREE.BufferGeometry(), hoseMat); scene.add(c.hose);
     crew.push(c); return c;
   }
@@ -507,12 +572,24 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     const L = LOOKS[unit] || LOOKS.Engine;
     c.body.traverse(o => {
       if (!o.isSkinnedMesh) return;
+      if (!o.userData.baseMat) o.userData.baseMat = o.material;
+      if (KIT) {   // modelo de Meshy: tres materiales (suit, head = casco + cara, gear)
+        const n = o.userData.baseMat.name;
+        if (n === 'suit') o.material = tinted(o.userData.baseMat, L.suit);
+        else if (n === 'head') o.material = headMaterial(o.userData.baseMat, c.face, L.helmet);
+        return;
+      }
       const part = o.userData.part;
       if (!o.userData.baseMat) o.userData.baseMat = o.material;
       if (part === 0 || part === 5) o.material = tinted(o.userData.baseMat, L.suit);          // pantalón y chaqueta
       else if (part === 9 || part === 1) o.material = tinted(o.userData.baseMat, L.helmet);   // casco
     });
     c.prop.clear(); const kind = UNIT_PROP[unit] || 'axe'; c.prop.add(makeProp(kind)); c.propKind = kind;
+    if (KIT) {   // mano de Mixamo: +Y va hacia los dedos; la herramienta cruza el puño
+      const G = KIT_GRIP[kind] || KIT_GRIP.axe;
+      c.prop.position.set(...G.pos);
+      c.prop.scale.setScalar(1 / KIT_SCALE); c.prop.children[0].position.y = -G.at; return;
+    }
     // en el espacio de reposo de la mano (brazo en pose A): la palma está ~8 cm más allá de la muñeca
     const G = GRIP[kind] || GRIP.axe;
     c.prop.position.copy(ARM_DIR).multiplyScalar(0.085).add(new THREE.Vector3(0, -0.012, 0.012));
@@ -523,7 +600,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     const i = crew.findIndex(c => c.id === id); if (i < 0) return;
     scene.remove(crew[i].mesh, crew[i].hose); crew.splice(i, 1);
   }
-  function crewWorldPos(c) { const v = new THREE.Vector3(); c.anim.B.head.getWorldPosition(v); v.y -= 1.64; return v; }
+  function crewWorldPos(c) { return c.mesh.position.clone(); }
 
   // ---------- camión con escalera aérea (cuerpo simple + barra de luces + escalera articulada)
   const truck = new THREE.Group(); truck.position.set(14.8, 0, -12.5); scene.add(truck);
@@ -830,7 +907,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
       let speed = 0;
       const waitTurn = finale && c.podium != null && state.ft < 0.4 + c.podium * 0.3;   // entran uno tras otro
       if (dist > 0.08 && !waitTurn) {   // trotar hacia el puesto (no deslizarse)
-        speed = Math.min(game ? 2.6 : finale ? 2.4 : 1.85, dist * 2.6); const st = Math.min(dist, speed * dt);
+        speed = Math.min(game ? 2.6 : finale ? 2.4 : KIT ? 1.5 : 1.85, dist * 2.6); const st = Math.min(dist, speed * dt);
         p.x += dx / dist * st; p.z += dz / dist * st;
         c.arrived = false;
       } else if (!c.arrived) { c.arrived = true; if (lobby) c.anim.wave = 2.2; }
@@ -843,7 +920,8 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
       const calm = lobby || finale;
       c.anim.mode = calm ? 'idle' : 'hose'; c.nozzle.visible = c.hose.visible = !calm;
       c.anim.pose = finale && speed < 0.2 && dist < 0.3 ? c.pose : null;
-      c.prop.visible = calm && !(c.anim.pose && BUSY_HAND.has(c.anim.pose)) ;
+      c.prop.visible = calm && !(c.anim.pose && (KIT ? KIT_BUSY : BUSY_HAND).has(c.anim.pose)) && !(KIT && c.anim.fidget === 'Agree_Gesture');
+      c.anim.won = state.won !== false;
       const pitchT = aim ? clamp(Math.atan2(aim.world.y - 1.2, Math.hypot(aim.world.x - p.x, aim.world.z - p.z)) * 0.8, 0, 0.75) : -0.25;
       c.anim.aimPitch = lerp(c.anim.aimPitch, pitchT, 1 - Math.exp(-dt * 4));
       c.nozzle.rotation.x = -c.anim.aimPitch + (aim ? Math.sin(t * 23) * 0.008 : 0);   // leve vibración por la presión
@@ -851,6 +929,11 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
       if (lobby) c.anim.look = Math.sin(t * 0.3 + c.idx * 1.7) * 0.35; else if (finale) c.anim.look = 0;
       else c.anim.look = 0;
       c.anim.update(dt, speed);
+      if (KIT && c.prop.visible) {   // la herramienta mantiene su orientación respecto al cuerpo
+        const G = KIT_GRIP[c.propKind] || KIT_GRIP.axe;
+        _pd.set(...G.world).normalize().applyQuaternion(c.mesh.quaternion);
+        c.prop.parent.getWorldQuaternion(_pq); c.prop.quaternion.setFromUnitVectors(_Y, _pd).premultiply(_pq.invert());
+      }
       if (!calm && ((c.hoseT -= dt) <= 0)) { rebuildHose(c); c.hoseT = speed > 0 ? 0.08 : aim ? 0.25 : 0.6; }
       if (aim) { c.spray -= dt; emitWater(c); if (c.spray <= 0 && c.cheerNext) { c.anim.cheer = 1.4; c.cheerNext = false; } }
       else if (state.mode === 'game' && speed < 0.1 && Math.random() < dt * 0.15) { const hotW = windows.filter(w => w.heat > 0.5); if (hotW.length) { c.aim = hotW[Math.random() * hotW.length | 0]; c.spray = rnd(2, 4); } }
@@ -897,7 +980,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     addCrew, removeCrew, setCrewUnit(id, unit) { const c = crew.find(c => c.id === id); if (c) setLook(c, unit); }, crewWorldPos, toScreen, shake, aimLadderAt, crewIndex: c => crew.indexOf(c),
     setMode(m) { state.mode = m; if (m !== 'final') for (const c of crew) { c.podium = null; c.pose = null; } },
     // ranking: [{ id, pose }] en orden (el primero es el MVP)
-    setPodium(list) { for (const c of crew) { c.podium = null; c.pose = null; } list.slice(0, PODIUM_SPOTS.length).forEach((e, i) => { const c = crew.find(c => c.id === e.id); if (c) { c.podium = i; c.pose = e.pose; } }); },
+    setPodium(list, won) { state.won = won; for (const c of crew) { c.podium = null; c.pose = null; } list.slice(0, PODIUM_SPOTS.length).forEach((e, i) => { const c = crew.find(c => c.id === e.id); if (c) { c.podium = i; c.pose = e.pose; } }); },
     snapLobby() { crew.forEach((c, i) => { const [x, z] = LOBBY_SPOTS[i]; c.mesh.position.set(x, 0, z); c.arrived = true; }); },
     snapPodium() { for (const c of crew) if (c.podium != null) { const [x, z] = PODIUM_SPOTS[c.podium]; c.mesh.position.set(x, 0, z); c.mesh.rotation.y = Math.atan2(PODIUM_CAM.x - x, PODIUM_CAM.z - z); } },
     podiumSlotScreen(i) { const [x, z] = PODIUM_SPOTS[i]; return { feet: toScreen(new THREE.Vector3(x, 0, z)), head: toScreen(new THREE.Vector3(x, 2.05, z)) }; },

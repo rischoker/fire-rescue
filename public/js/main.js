@@ -300,7 +300,7 @@ function buildPodium(m, g) {
   const aw = assignAwards(m.ranking);
   // en la fila 3D solo caben los que tienen bombero (hasta 6), en orden de puntaje
   const withCrew = m.ranking.filter(r => W.crew.find(c => c.id === r.id)).slice(0, 6);
-  W.setPodium(withCrew.map(r => ({ id: r.id, pose: aw.get(r.id).pose })));
+  W.setPodium(withCrew.map(r => ({ id: r.id, pose: aw.get(r.id).pose })), pass);
   $('pcards').innerHTML = withCrew.map((r, i) => {
     const f = r.feedback || FEEDBACK.build(r), a = aw.get(r.id);
     return `<div class="pc ${i === 0 ? 'mvp' : ''} ${f.passed ? 'pass' : ''}" data-i="${i}" style="animation-delay:${2.4 + i * 0.2}s">
