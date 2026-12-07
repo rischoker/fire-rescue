@@ -52,9 +52,34 @@ export function lost() {
   tone([196, 147], 0.35, 'sine', 0.15, 1);
 }
 export function join() { tone([784, 1047], 0.1, 'sine', 0.12); }
-export function win() { tone([523, 659, 784, 1047, 784, 1047, 1319], 0.18, 'triangle', 0.2, 0.9); }
-export function fail() { tone([392, 330, 262, 196], 0.32, 'sine', 0.18, 1); }
+export function win() { music('victory'); }
+export function fail() { music('defeat'); }
 export function audioCtx() { return ctx; }
 export function masterNode() { return master; }
 export function setMuted(m) { muted = m; if (master) master.gain.value = m ? 0 : 0.8; }
 export function isMuted() { return muted; }
+
+// ---------------------------------------------------------------- música (archivos en /assets/music)
+// lobby = en bucle mientras eligen bombero; victory / defeat = una vez en la pantalla final; title = grito del título al entrar
+const MUSIC_VOL = { lobby: 0.42, victory: 0.6, defeat: 0.6, title: 1 };
+let cur = null, curName = null;
+function fadeOut(m, sec = 1.2) {
+  if (!m) return; const g = m.gain.gain; g.cancelScheduledValues(ctx.currentTime); g.setValueAtTime(g.value, ctx.currentTime); g.linearRampToValueAtTime(0, ctx.currentTime + sec);
+  setTimeout(() => { m.el.pause(); try { m.src.disconnect(); } catch { } }, sec * 1000 + 100);
+}
+function playFile(name, loop) {
+  const el = new Audio((window.MUSIC_URL || (n => `/assets/music/${n}.mp3`))(name)); el.loop = loop; el.preload = 'auto';
+  const gain = ctx.createGain(); gain.gain.value = 0;
+  let src; try { src = ctx.createMediaElementSource(el); src.connect(gain).connect(master); } catch { return null; }
+  gain.gain.linearRampToValueAtTime(MUSIC_VOL[name] ?? 0.5, ctx.currentTime + (loop ? 1.5 : 0.3));
+  el.play().catch(() => { });
+  return { el, gain, src };
+}
+export function music(name) {
+  if (!ctx) return;
+  if (name === curName && cur && !cur.el.paused) return;
+  fadeOut(cur); cur = null; curName = name;
+  if (name) cur = playFile(name, name === 'lobby');
+}
+export function stopMusic(sec = 1.5) { fadeOut(cur, sec); cur = null; curName = null; }
+export function title() { if (ctx) playFile('title', false); }

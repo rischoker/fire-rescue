@@ -30,7 +30,7 @@ let W;
 $('clickStart').onclick = enter;
 function enter() {
   ss.set('fr_entered', '1');
-  S.init(); S.siren(3.5); S.setFire(0.25); V.preload();
+  S.init(); S.siren(3.5); S.setFire(0.25); V.preload(); S.title(); setTimeout(() => state.mode !== 'game' && S.music('lobby'), 1600);
   $('loading').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('plist').classList.remove('hidden');
   connect();
 }
@@ -126,7 +126,7 @@ function startGame() {
   $('lobby').classList.add('hidden'); $('plist').classList.add('hidden'); $('final').classList.add('hidden');
   $('hud').classList.remove('hidden'); $('lvlName').textContent = state.level === 'MIX' ? 'ALL' : state.level;
   W.setMode('game'); W.setShot('game'); W.setFire(0.3);
-  S.siren(4); S.horn();
+  S.stopMusic(1.2); S.siren(4); S.horn();
   V.stopAll(); V.radio('dispatch_' + (1 + (Math.random() * 3 | 0)), { priority: true }); V.radio('ff_onscene');
   $('track').innerHTML = Array.from({ length: state.len }, () => '<i></i>').join('');
   [...$('track').children].forEach(i => i.style.width = (100 / state.len) + '%');
@@ -326,7 +326,7 @@ $('againBtn2').onclick = () => $('againBtn').click();
 $('againBtn').onclick = () => {
   send({ t: 'lobby' }); state.mode = 'lobby'; state.game = null; V.stopAll();
   $('final').classList.add('hidden'); $('podium').classList.add('hidden'); podium = null; $('lobby').classList.remove('hidden'); $('plist').classList.remove('hidden');
-  W.setMode('lobby'); W.setShot('lobby'); W.setFire(0.25); loadTop();
+  W.setMode('lobby'); W.setShot('lobby'); W.setFire(0.25); loadTop(); S.music('lobby');
 };
 
 // ---------------------------------------------------------------- bucle de render + etiquetas
