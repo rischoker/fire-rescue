@@ -12,6 +12,8 @@ const FEEDBACK = require('./public/shared/feedback.js');
 
 const PORT = process.env.PORT || 3000;
 const app = express();
+// Llave del Rischoker Arcade: la pantalla del profe solo abre con el pase que da el hub (celulares: /play, /j/<código>, /phone.html).
+app.use(require('./arcade-pass')({ game: 'firerescue', isTeacher: (p) => ['/', '/host', '/host.html'].includes(p) }));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
 app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules/three'), { maxAge: '7d' }));
 app.get('/qr.svg', async (req, res) => {
