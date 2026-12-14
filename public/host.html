@@ -31,7 +31,9 @@ html,body{margin:0;height:100%;overflow:hidden;background:#050608;font-family:va
 #loadtxt{opacity:.7;letter-spacing:.15em;text-transform:uppercase;font-size:13px}
 #clickStart{margin-top:18px;font-size:22px;padding:14px 34px}
 /* lobby */
-#lobby{left:28px;top:28px;bottom:28px;width:410px;display:flex;flex-direction:column;gap:12px}
+#lobby{left:28px;top:28px;width:410px;display:flex;flex-direction:column;gap:12px;transform-origin:0 0}
+/* el lobby se escala con la pantalla (main.js → fitLobby): 1 = 1920×1080 */
+#lobby,#plist{zoom:var(--ui,1)}
 #lobby .logo{font-size:58px;text-align:left}
 .join{display:flex;gap:14px;align-items:center;padding:12px}
 .join img{width:140px;height:140px;border-radius:8px;background:#fff;padding:4px}

@@ -523,6 +523,12 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     const slots = [[0, 5.0], [-1.1, 5.0], [1.1, 5.0], [-0.55, 6.3], [0.55, 6.3], [1.65, 6.3]];
     return slots.map(([k, dist]) => { const p = camP.clone().addScaledVector(d, dist).addScaledVector(right, k); return [p.x, p.z]; });
   })();
+  // ancho que ocupa la cuadrilla del lobby vista desde la cámara (x/z en el espacio de la cámara, con margen para el cuerpo)
+  const LOBBY_SPAN = (() => {
+    const slots = [[0, 5.0], [-1.1, 5.0], [1.1, 5.0], [-0.55, 6.3], [0.55, 6.3], [1.65, 6.3]];
+    return { lo: Math.min(...slots.map(([k, d]) => (k - 0.5) / d)), hi: Math.max(...slots.map(([k, d]) => (k + 0.5) / d)) };
+  })();
+  let safeArea = null;
   // pantalla final: fila frente a la cámara, MVP al centro y un poco adelante
   const PODIUM_CAM = new THREE.Vector3(19.2, 1.3, 7.9);
   const PODIUM_SPOTS = (() => {
@@ -992,7 +998,18 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     cam.pos.lerp(cam.tPos, 1 - Math.exp(-dt * 0.9)); cam.look.lerp(cam.tLook, 1 - Math.exp(-dt * 0.9)); cam.fov = lerp(cam.fov, cam.tFov, 1 - Math.exp(-dt));
     cam.shake = Math.max(0, cam.shake - dt * 1.5);
     camera.position.copy(cam.pos);   // cámara fija (sin bamboleo ni sacudidas)
-    camera.fov = cam.fov; camera.updateProjectionMatrix(); camera.lookAt(cam.look);
+    // lobby: encuadrar la cuadrilla en el hueco libre entre los paneles (cualquier resolución o relación de aspecto)
+    let fov = cam.fov;
+    if (state.mode === 'lobby' && safeArea && !state.camOverride) {
+      const vw = innerWidth, vh = innerHeight, asp = vw / vh;
+      const nl = 2 * safeArea.left / vw - 1 + 0.04, nr = 1 - 2 * safeArea.right / vw - 0.04;   // hueco libre en coordenadas de pantalla (-1..1)
+      const span = LOBBY_SPAN, need = (span.hi - span.lo) / Math.max(0.2, nr - nl);           // tan(fov horizontal / 2) necesario
+      const tanH = Math.max(Math.tan(THREE.MathUtils.degToRad(fov) / 2) * asp, need);
+      fov = Math.min(75, THREE.MathUtils.radToDeg(2 * Math.atan(tanH / asp)));
+      const shift = (nl + nr) / 2 - ((span.hi + span.lo) / 2) / tanH;                        // mover la imagen al centro del hueco
+      camera.setViewOffset(vw, vh, -shift * vw / 2, 0, vw, vh);
+    } else if (camera.view && camera.view.enabled) camera.clearViewOffset();
+    camera.fov = fov; camera.updateProjectionMatrix(); camera.lookAt(cam.look);
     if (state.mode === 'final') { const k = Math.min(state.ft, 14) / 14; camera.position.lerp(cam.look, k * 0.14); camera.lookAt(cam.look); }
     if (state.camOverride) { camera.position.copy(state.camOverride[0]); camera.lookAt(state.camOverride[1]); }
     if (composer) composer.render(); else renderer.render(scene, camera);
@@ -1011,6 +1028,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     setMode(m) { state.mode = m; if (m !== 'final') for (const c of crew) { c.podium = null; c.pose = null; } },
     // ranking: [{ id, pose }] en orden (el primero es el MVP)
     setPodium(list, won) { state.won = won; for (const c of crew) { c.podium = null; c.pose = null; } list.slice(0, PODIUM_SPOTS.length).forEach((e, i) => { const c = crew.find(c => c.id === e.id); if (c) { c.podium = i; c.pose = e.pose; } }); },
+    setSafeArea(a) { safeArea = a; },
     snapLobby() { crew.forEach((c, i) => { const [x, z] = LOBBY_SPOTS[i]; c.mesh.position.set(x, 0, z); c.arrived = true; }); },
     snapPodium() { for (const c of crew) if (c.podium != null) { const [x, z] = PODIUM_SPOTS[c.podium]; c.mesh.position.set(x, 0, z); c.mesh.rotation.y = Math.atan2(PODIUM_CAM.x - x, PODIUM_CAM.z - z); } },
     podiumSlotScreen(i) { const [x, z] = PODIUM_SPOTS[i]; return { feet: toScreen(new THREE.Vector3(x, 0, z)), head: toScreen(new THREE.Vector3(x, 2.05, z)) }; },

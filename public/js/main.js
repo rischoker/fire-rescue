@@ -31,7 +31,7 @@ $('clickStart').onclick = enter;
 function enter() {
   ss.set('fr_entered', '1');
   S.init(); S.siren(3.5); S.setFire(0.25); V.preload(); S.title(); setTimeout(() => state.mode !== 'game' && S.music('lobby'), 1600);
-  $('loading').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('plist').classList.remove('hidden');
+  $('loading').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('plist').classList.remove('hidden'); fitLobby();
   connect();
 }
 
@@ -328,7 +328,7 @@ $('backPodium').onclick = () => { $('final').classList.add('hidden'); $('podium'
 $('againBtn2').onclick = () => $('againBtn').click();
 $('againBtn').onclick = () => {
   send({ t: 'lobby' }); state.mode = 'lobby'; state.game = null; V.stopAll();
-  $('final').classList.add('hidden'); $('podium').classList.add('hidden'); podium = null; $('lobby').classList.remove('hidden'); $('plist').classList.remove('hidden');
+  $('final').classList.add('hidden'); $('podium').classList.add('hidden'); podium = null; $('lobby').classList.remove('hidden'); $('plist').classList.remove('hidden'); fitLobby();
   W.setMode('lobby'); W.setShot('lobby'); W.setFire(0.25); loadTop(); S.music('lobby');
 };
 
@@ -363,3 +363,22 @@ function loop() {
     } else w.label.querySelector('.ring span').textContent = w.label.classList.contains('saved') ? '✓' : '✗';
   }
 }
+
+// ---------------------------------------------------------------- lobby a cualquier resolución / relación de aspecto
+// Los paneles se escalan con la pantalla (1 = 1920×1080) y nunca se salen por abajo; la cámara del lobby
+// encuadra a la cuadrilla en el hueco libre entre el panel izquierdo y la lista de la derecha.
+function fitLobby() {
+  const L = $('lobby'), P = $('plist'), vw = innerWidth, vh = innerHeight;
+  if (!W) return;
+  if (L.classList.contains('hidden')) { W.setSafeArea(null); return; }
+  document.documentElement.style.setProperty('--ui', 1);
+  const natural = L.scrollHeight;                       // alto del panel izquierdo sin escalar
+  let s = Math.max(0.45, Math.min(1.6, vw / 1920, vh / 1080, (vh - 40) / natural));
+  // pantallas angostas (4:3, verticales): que los dos paneles no se coman el centro
+  const sideW = (410 + 330 + 3 * 28) * s; if (sideW > vw * 0.62) s = Math.max(0.4, s * (vw * 0.62) / sideW);
+  document.documentElement.style.setProperty('--ui', s.toFixed(3));
+  P.style.maxHeight = ((vh - 56 * s) / s) + 'px';
+  const l = L.getBoundingClientRect().right, r = P.classList.contains('hidden') ? vw : P.getBoundingClientRect().left;
+  W.setSafeArea({ left: l, right: vw - r });
+}
+addEventListener('resize', () => fitLobby());
