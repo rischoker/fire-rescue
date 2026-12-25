@@ -8,10 +8,13 @@
     "questions": "python3 tools/build-questions.py"
   },
   "dependencies": {
+    "compression": "^1.8.2",
     "express": "^5.2.1",
     "qrcode": "^1.5.4",
     "three": "^0.169.0",
     "ws": "^8.22.0"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  }
 }

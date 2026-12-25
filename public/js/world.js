@@ -10,7 +10,9 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { makeRiggedTemplate, FirefighterAnim, cloneRigged } from './rig.js';
 import { KitAnim, KIT_BUSY } from './kitanim.js';
+import { noiseTexture, Flames, Rooms, Frames, Glows, Jet, Survivors, peopleAtlas, armTexture, skyline, wetGlow, fireLineTape } from './fx.js';
 
+const ROOT = window.ROOT || '';
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -73,21 +75,21 @@ function concreteTex() {
   }, true);
   t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-function smokeSprite() {
-  const S = 128;
-  const t = canvasTex(S, S, (g) => {
+function smokeSprite(noise) {
+  // volutas: ruido por octavas recortado por un círculo de borde irregular
+  const S = 128, N = noise.image.data, NS = noise.image.width;
+  const at = (x, y, c) => N[(((y % NS) + NS) % NS * NS + ((x % NS) + NS) % NS) * 4 + c] / 255;
+  return canvasTex(S, S, (g) => {
     const img = g.createImageData(S, S);
-    // ruido suave por octavas, enmascarado con un círculo difuso
-    const n = (x, y, f, seed) => Math.sin(x * f + seed) * Math.cos(y * f * 1.3 + seed * 2) + Math.sin((x + y) * f * 0.7 + seed * 3);
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const dx = x / S - .5, dy = y / S - .5, d = Math.sqrt(dx * dx + dy * dy) * 2;
-      let v = 0.5 + 0.25 * n(x, y, .09, 1) + 0.15 * n(x, y, .21, 4) + 0.1 * n(x, y, .43, 7);
-      const a = clamp((1 - d) * 1.6, 0, 1) * clamp(v, 0, 1);
-      const i = (y * S + x) * 4; img.data[i] = img.data[i + 1] = img.data[i + 2] = 255; img.data[i + 3] = a * 255;
+      const dx = x / S - .5, dy = y / S - .5, n = at(x, y, 0), n2 = at(x * 2 + 40, y * 2 + 90, 1);
+      const d = Math.sqrt(dx * dx + dy * dy) * 2 + (n - .5) * .55;
+      const e = clamp((.82 - d) * 1.9, 0, 1), a = e * e * (3 - 2 * e) * clamp(.35 + n * .55 + (n2 - .5) * .5, 0, 1);
+      const i = (y * S + x) * 4, v = 170 + 85 * clamp(.5 + (at(x, y - 5, 0) - n) * 3 + (n2 - .5) * .5, 0, 1);   // relieve suave: arriba más claro
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = a * 255;
     }
     g.putImageData(img, 0, 0);
   });
-  return t;
 }
 function glowSprite() {
   return canvasTex(64, 64, (g) => {
@@ -96,69 +98,6 @@ function glowSprite() {
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   });
 }
-// silueta de persona pidiendo ayuda: cuerpo en una textura; los brazos son piezas que se agitan
-function residentSprites() {
-  const body = canvasTex(128, 192, (g) => {
-    g.fillStyle = '#060404';
-    g.beginPath(); g.arc(64, 46, 17, 0, Math.PI * 2); g.fill();
-    g.beginPath(); g.moveTo(38, 74); g.quadraticCurveTo(64, 60, 90, 74); g.lineTo(84, 192); g.lineTo(44, 192); g.closePath(); g.fill();
-  });
-  return [body, body];
-}
-// ---------------------------------------------------------------- shaders
-const NOISE = `
-vec3 mod289(vec3 x){return x-floor(x*(1./289.))*289.;}vec2 mod289(vec2 x){return x-floor(x*(1./289.))*289.;}
-vec3 permute(vec3 x){return mod289(((x*34.)+1.)*x);}
-float snoise(vec2 v){const vec4 C=vec4(.211324865405187,.366025403784439,-.577350269189626,.024390243902439);
-vec2 i=floor(v+dot(v,C.yy));vec2 x0=v-i+dot(i,C.xx);vec2 i1=(x0.x>x0.y)?vec2(1.,0.):vec2(0.,1.);
-vec4 x12=x0.xyxy+C.xxzz;x12.xy-=i1;i=mod289(i);vec3 p=permute(permute(i.y+vec3(0.,i1.y,1.))+i.x+vec3(0.,i1.x,1.));
-vec3 m=max(.5-vec3(dot(x0,x0),dot(x12.xy,x12.xy),dot(x12.zw,x12.zw)),0.);m=m*m;m=m*m;
-vec3 x=2.*fract(p*C.www)-1.;vec3 h=abs(x)-.5;vec3 ox=floor(x+.5);vec3 a0=x-ox;
-m*=1.79284291400159-.85373472095314*(a0*a0+h*h);vec3 g;g.x=a0.x*x0.x+h.x*x0.y;g.yz=a0.yz*x12.xz+h.yz*x12.yw;return 130.*dot(m,g);}
-float fbm(vec2 p){float f=0.,a=.5;for(int i=0;i<5;i++){f+=a*snoise(p);p*=2.03;a*=.5;}return f;}
-`;
-// llama: plano vertical, forma de lengua de fuego deformada con ruido que sube
-const flameMat = () => new THREE.ShaderMaterial({
-  uniforms: { uTime: { value: 0 }, uSeed: { value: Math.random() * 50 }, uPower: { value: 1 } },
-  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader: NOISE + `
-    uniform float uTime,uSeed,uPower; varying vec2 vUv;
-    void main(){
-      vec2 uv=vUv; float t=uTime*1.6+uSeed;
-      float n=fbm(vec2(uv.x*3.0, uv.y*2.2 - t*1.8));
-      float n2=fbm(vec2(uv.x*6.0+3., uv.y*4.5 - t*2.6));
-      float x=(uv.x-.5)*2.0 + n*.35*uv.y;
-      float h=uv.y + n2*.18;
-      float width=(1.0-h)*mix(.55,1.0,uPower);
-      float shape=(1.-smoothstep(width*.25, width, abs(x))) * (1.-smoothstep(.55*uPower, 1.0, h)) * smoothstep(0.0,.06,uv.y);
-      float core=(1.-smoothstep(.0,.45,abs(x))) * (1.-smoothstep(.0,.6,h));
-      vec3 col=mix(vec3(.9,.12,.02), vec3(1.,.55,.08), shape);
-      col=mix(col, vec3(1.,.92,.6), core*.9);
-      float a=shape*mix(.45,1.,uPower);
-      if(a<.01) discard;
-      gl_FragColor=vec4(col*a*1.15, a);
-    }`,
-  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-});
-// resplandor interior del cuarto en llamas (detrás del vidrio)
-const roomMat = () => new THREE.ShaderMaterial({
-  uniforms: { uTime: { value: 0 }, uSeed: { value: Math.random() * 50 }, uHeat: { value: 0 }, uSmoke: { value: 0 } },
-  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader: NOISE + `
-    uniform float uTime,uSeed,uHeat,uSmoke; varying vec2 vUv;
-    void main(){
-      float n=fbm(vec2(vUv.x*2.5+uSeed, vUv.y*2.0-uTime*.9));
-      float flick=.75+.25*sin(uTime*13.+uSeed)*sin(uTime*7.3+uSeed*2.);
-      float heat=uHeat*(0.55+0.45*n)*flick;
-      vec3 fire=mix(vec3(.45,.05,.0), vec3(1.,.42,.06), clamp(heat*(1.1-vUv.y*.5),0.,1.));
-      vec3 lit=vec3(.06,.05,.045);                                  // cuarto apagado
-      vec3 col=mix(lit, fire*1.05, clamp(uHeat*1.2,0.,1.));
-      float smoke=uSmoke*smoothstep(-.2,.9, vUv.y + n*.4);           // humo baja desde el techo
-      col=mix(col, vec3(.03,.028,.026)+fire*.18, clamp(smoke,0.,1.));
-      gl_FragColor=vec4(col,1.);
-    }`,
-});
-
 // partículas tipo billboard instanciadas (humo / vapor), ordenadas por distancia
 class Billboards {
   constructor(max, tex, blending, scene) {
@@ -272,9 +211,9 @@ function propMats() {
   PM.red = new THREE.MeshStandardMaterial({ color: 0xb0161a, metalness: 0.35, roughness: 0.35 });
   PM.yellow = new THREE.MeshStandardMaterial({ color: 0xd9a514, metalness: 0.1, roughness: 0.4 });
   PM.black = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.7 });
-  PM.white = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.5 });
+  PM.white = new THREE.MeshStandardMaterial({ color: 0xa8a8a4, roughness: 0.5 });
   PM.orange = new THREE.MeshStandardMaterial({ color: 0xff5a0a, roughness: 0.55 });
-  PM.reflect = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.2, emissive: 0x333330 });
+  PM.reflect = new THREE.MeshStandardMaterial({ color: 0xb4b4ae, roughness: 0.2, emissive: 0x333330 });
   return PM;
 }
 function cyl(r1, r2, h, mat, seg = 12) { return new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, seg), mat); }
@@ -384,8 +323,9 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   renderer.shadowMap.enabled = hi; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x07080c);
-  scene.fog = new THREE.FogExp2(0x0b0b10, 0.012);
+  scene.background = new THREE.Color(0x080b16);
+  scene.fog = new THREE.FogExp2(0x14131a, 0.0095);
+  const NOISE = noiseTexture(); skyline(scene);
   const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 400);
 
   // ambiente nocturno para reflejos (cielo azul oscuro + resplandor naranja del incendio)
@@ -402,14 +342,17 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   }
 
   // luces
-  scene.add(new THREE.HemisphereLight(0x2a3450, 0x080604, 0.35));
-  const moon = new THREE.DirectionalLight(0x8ea6d8, 0.25); moon.position.set(30, 40, 20); scene.add(moon);
-  const fireLight = new THREE.PointLight(0xff6a1a, 60, 40, 1.6); fireLight.position.set(5.5, 9, 0); scene.add(fireLight);
-  if (hi) { fireLight.castShadow = true; fireLight.shadow.mapSize.set(1024, 1024); fireLight.shadow.bias = -0.002; }
-  const streetA = new THREE.PointLight(0xffb36b, 25, 18, 2); streetA.position.set(10.5, 6.2, 8); scene.add(streetA);
-  const streetB = new THREE.PointLight(0xffb36b, 25, 18, 2); streetB.position.set(10.5, 6.2, -12); scene.add(streetB);
+  // (en calidad ligera hay 4 luces menos: cada luz cuesta en todos los pixeles de la pantalla)
+  scene.add(new THREE.HemisphereLight(0x4a5878, 0x1a1210, 0.55));
+  const moon = new THREE.DirectionalLight(0x9db2e0, 0.5); moon.position.set(30, 40, 20); scene.add(moon);
+  const fireLight = new THREE.PointLight(0xff7a2a, 60, hi ? 22 : 40, 1.5); fireLight.position.set(5.5, 9, 0); scene.add(fireLight);
+  // el resplandor que baja a la calle y hace las sombras de los bomberos (una sola pasada de sombra, no seis)
+  const fireSpot = new THREE.SpotLight(0xff7a2a, 0, 46, 1.02, 0.6, 1.15); fireSpot.position.set(3.6, 11, 0); fireSpot.target.position.set(13, 0, 1);
+  if (hi) { scene.add(fireSpot, fireSpot.target); fireSpot.castShadow = true; fireSpot.shadow.mapSize.set(1024, 1024); fireSpot.shadow.bias = -0.0015; fireSpot.shadow.normalBias = 0.03; fireSpot.shadow.camera.near = 2; fireSpot.shadow.camera.far = 40; renderer.shadowMap.autoUpdate = false; }
+  const streetA = new THREE.PointLight(0xffc48a, 38, 20, 1.8); streetA.position.set(10.5, 6.2, 8); scene.add(streetA);
+  const streetB = new THREE.PointLight(0xffb36b, 25, 18, 2); streetB.position.set(10.5, 6.2, -12); if (hi) scene.add(streetB);
   const sirenR = new THREE.PointLight(0xff1020, 0, 22, 1.8), sirenB = new THREE.PointLight(0x2050ff, 0, 22, 1.8);
-  scene.add(sirenR, sirenB);
+  scene.add(sirenR); if (hi) scene.add(sirenB);
 
   // ---------- suelo: calle mojada, andén, bordillo
   const asp = asphaltTextures();
@@ -419,9 +362,10 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   const ctex = concreteTex(); ctex.repeat.set(30, 2.2);
   const walk = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.18, 90), new THREE.MeshStandardMaterial({ map: ctex, roughness: 0.75 }));
   walk.position.set(4.6, 0.09, -10); walk.receiveShadow = true; scene.add(walk);
+  const wet = wetGlow(NOISE, scene);
   // líneas de la calle
   const lineMat = new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: .6, emissive: 0x1a1200 });
-  for (let z = -40; z < 30; z += 6) { const l = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 3), lineMat); l.rotation.x = -Math.PI / 2; l.position.set(13.5, 0.012, z); scene.add(l); }
+  { const lg = new THREE.PlaneGeometry(0.15, 3); lg.rotateX(-Math.PI / 2); const lines = new THREE.InstancedMesh(lg, lineMat, 12); for (let i = 0; i < 12; i++) lines.setMatrixAt(i, new THREE.Matrix4().makeTranslation(13.5, 0.012, -40 + i * 6)); lines.frustumCulled = false; scene.add(lines); }
 
   // ---------- modelos
   const loader = new GLTFLoader();
@@ -429,75 +373,84 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   loader.setMeshoptDecoder(MeshoptDecoder);
   // bombero: el animado con AnimKit (clips de Meshy); si no carga (o ?rig=old), el de esqueleto por código
   const loadFF = async () => {
-    if (!/rig=old/.test(location.search)) try { const g = await loader.loadAsync('/assets/firefighter_anim.glb'); if (g.animations.length) return { kit: g }; } catch { }
-    return { old: await loader.loadAsync('/assets/firefighter.glb') };
+    if (!/rig=old/.test(location.search)) try { const g = await loader.loadAsync(ROOT + '/assets/firefighter_anim.glb'); if (g.animations.length) return { kit: g }; } catch { }
+    return { old: await loader.loadAsync(ROOT + '/assets/firefighter.glb') };
   };
   const [bGltf, FF, tGltf] = await Promise.all([
-    loader.loadAsync('/assets/building.glb').then(g => (prog(), g)),
+    loader.loadAsync(ROOT + '/assets/building.glb').then(g => (prog(), g)),
     loadFF().then(g => (prog(), g)),
-    loader.loadAsync('/assets/truck.glb').then(g => (prog(), g)).catch(() => null),
+    loader.loadAsync(ROOT + '/assets/truck.glb').then(g => (prog(), g)).catch(() => null),
   ]);
-  const WIN = await fetch('/assets/windows.json').then(r => r.json());
+  const WIN = await fetch(ROOT + '/assets/windows.json').then(r => r.json());
 
   const brick = brickTextures();
   brick.color.repeat.set(1.1, 1.1); brick.bump.repeat.set(1.1, 1.1);
   function prepBuilding(root, tint, sooty) {
     root.traverse(o => {
       if (!o.isMesh) return;
-      o.castShadow = hi; o.receiveShadow = hi;
+      o.receiveShadow = hi;
       const m = o.material, nm = m.name;
       if (nm === 'brick') { o.material = new THREE.MeshStandardMaterial({ name: nm, map: brick.color, bumpMap: brick.bump, bumpScale: 0.6, roughness: 0.92, color: tint }); }
       else if (nm === 'glass') { o.material = new THREE.MeshStandardMaterial({ name: nm, color: 0x0b0d10, roughness: 0.08, metalness: 0.2, envMapIntensity: 1.6 }); if (sooty) o.visible = false; }
-      else { m.envMapIntensity = 0.6; if (sooty) m.color.multiplyScalar(0.8); }
+      else { m.envMapIntensity = 0.6; if (/stone|trim|cornice|frames/.test(nm)) m.color.multiplyScalar(0.62); if (sooty) m.color.multiplyScalar(0.8); }
     });
     return root;
   }
   const building = prepBuilding(bGltf.scene, new THREE.Color(1, 1, 1), true);
   scene.add(building);
   // edificios vecinos (la misma fachada, otro tono) para formar la cuadra
-  const neighbors = [];
+  const neighbors = [], lit = [];
   for (const [z, tint, s] of [[-10.6, [0.72, 0.8, 0.95], 1.0], [10.2, [0.9, 0.72, 0.62], 0.92], [-21, [0.6, 0.62, 0.7], 1.08]]) {
     const n = prepBuilding(bGltf.scene.clone(true), new THREE.Color(...tint), false);
     n.traverse(o => { if (o.isMesh && o.material.name === 'brick') { o.material = o.material.clone(); o.material.color.setRGB(...tint); } });
     n.position.z = z; n.scale.setScalar(s); scene.add(n); neighbors.push(n);
-    // algunas ventanas vecinas encendidas (vida en la cuadra)
-    for (const w of WIN.filter(w => w.face === 'px')) {
-      if (Math.random() < 0.55) continue;
-      const q = new THREE.Mesh(new THREE.PlaneGeometry(w.w * 0.9, w.h * 0.9), new THREE.MeshBasicMaterial({ color: new THREE.Color().setHSL(rnd(.08, .12), .7, rnd(.25, .45)) }));
-      q.position.set(w.c[0] - 0.25, w.c[1], w.c[2]).multiplyScalar(s); q.position.z += z; q.rotation.y = Math.PI / 2; scene.add(q);
+    for (const w of WIN.filter(w => w.face === 'px' || (w.face === 'pz' && z < 0))) {
+      if (Math.random() < 0.6) continue;
+      const m = new THREE.Matrix4().makeRotationY(w.face === 'px' ? Math.PI / 2 : 0), n = w.face === 'px' ? [1, 0] : [0, 1];
+      m.setPosition((w.c[0] - 0.05 * n[0]) * s, w.c[1] * s, w.c[2] * s + z - 0.05 * n[1]); m.scale(new THREE.Vector3(w.w * s, w.h * s, 1)); lit.push(m);
     }
+  }
+  {   // ventanas vecinas encendidas: cortinas, lámpara y marco pintados; cada una con su tono
+    const curtain = canvasTex(128, 160, g => {
+      const gr = g.createRadialGradient(64, 60, 6, 64, 70, 110); gr.addColorStop(0, '#fff2cf'); gr.addColorStop(.45, '#e2b26a'); gr.addColorStop(1, '#6b4320'); g.fillStyle = gr; g.fillRect(0, 0, 128, 160);
+      for (const sd of [0, 1]) for (let i = 0; i < 7; i++) { const x = sd ? 128 - i * 6 - 6 : i * 6; g.fillStyle = i % 2 ? 'rgba(96,52,24,.55)' : 'rgba(150,92,48,.55)'; g.fillRect(x, 0, 6, 160); }
+      g.fillStyle = 'rgba(30,18,10,.9)'; g.fillRect(0, 76, 128, 7); g.fillRect(61, 0, 5, 160);
+    }); curtain.colorSpace = THREE.SRGBColorSpace;
+    const im = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: curtain }), lit.length);
+    lit.forEach((m, i) => { im.setMatrixAt(i, m); im.setColorAt(i, new THREE.Color().setHSL(rnd(.06, .13), rnd(.25, .7), rnd(.22, .5))); }); im.frustumCulled = false; scene.add(im);
   }
 
   // ---------- ventanas del edificio en llamas (las que ve la cámara: fachadas +x y +z)
-  const SMOKE_TEX = smokeSprite(), GLOW_TEX = glowSprite(), RES_TEX = residentSprites();
-  const windows = [];
-  for (const w of WIN.filter(w => w.face === 'px' || w.face === 'pz')) {
+  const SMOKE_TEX = smokeSprite(NOISE), GLOW_TEX = glowSprite(), PEOPLE = peopleAtlas();
+  const ARMS = PEOPLE.skins.map((sk, i) => [armTexture(false, sk, PEOPLE.cloths[i]), armTexture(true, sk, PEOPLE.cloths[i])]);
+  const windows = [], WINS = WIN.filter(w => w.face === 'px' || w.face === 'pz');
+  const flames = new Flames(WINS.length * 3, NOISE, scene), rooms = new Rooms(WINS.length, NOISE, scene, 1.18, 1.52), frames = new Frames(WINS.length, scene), glows = new Glows(WINS.length + 4, scene);
+  const _m = new THREE.Matrix4(), _e = new THREE.Vector3();
+  for (const w of WINS) {
     const g = new THREE.Group();
     const nrm = w.face === 'px' ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
-    g.position.set(...w.c); g.lookAt(g.position.clone().add(nrm));   // +z local = hacia afuera
+    g.position.set(...w.c); g.lookAt(g.position.clone().add(nrm)); g.updateMatrixWorld(true);   // +z local = hacia afuera
     scene.add(g);
-    const room = new THREE.Mesh(new THREE.PlaneGeometry(w.w * 1.05, w.h * 1.05), roomMat()); room.position.z = -0.028; g.add(room);
-    const res = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.93), new THREE.MeshBasicMaterial({ map: RES_TEX[0], transparent: true, depthWrite: false }));
-    res.position.set(0, -0.2, -0.018); res.visible = false; res.renderOrder = 2; g.add(res);
-    const armMat = new THREE.MeshBasicMaterial({ color: 0x060404, transparent: true, depthWrite: false });
-    const arms = [-1, 1].map(sd => { const ag = new THREE.PlaneGeometry(0.075, 0.38); ag.translate(0, -0.17, 0); const a = new THREE.Mesh(ag, armMat); a.position.set(0.1 * sd, 0.1, 0.001); a.renderOrder = 2; res.add(a); return a; });
-    const flames = [];
-    for (let i = 0; i < 3; i++) {
-      const f = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), flameMat());
-      f.position.set(i === 0 ? 0 : (i - 1.5) * 0.45, 0, i === 0 ? 0.02 : 0.42 + i * 0.03); f.visible = false; f.renderOrder = 3; g.add(f); flames.push(f);
-    }
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW_TEX, color: 0xff6a20, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }));
-    halo.scale.set(4, 4, 1); halo.position.z = 0.4; g.add(halo);
-    windows.push({ ...w, group: g, room, res, arms, flames, halo, nrm, heat: 0, target: 0, smoke: 0, resident: null, idx: windows.length,
+    const seed = Math.random() * 20, at = (x, y, z, sx, sy) => _m.makeScale(sx, sy, 1).setPosition(x, y, z).premultiply(g.matrixWorld);
+    const room = rooms.add(at(0, 0, -0.028, 1, 1), seed);
+    // tres lenguas: una dentro del marco y dos que salen y lamen la pared hacia arriba
+    const fl = [flames.add(at(0, -0.74, 0.03, 1.25, 1.75), seed), flames.add(at(-0.1, -0.35, 0.3, 1.7, 3.1), seed + 3.1), flames.add(at(0.04, 0.4, 0.3, 1.75, 2.1), seed + 7.7)];
+    const res = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 1.68), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
+    res.position.set(0, -0.3, 0.06); res.visible = false; res.renderOrder = 6; g.add(res);
+    const arms = [-1, 1].map(sd => { const ag = new THREE.PlaneGeometry(0.3, 0.6); ag.translate(0, 0.21, 0); const a = new THREE.Mesh(ag, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })); a.position.set(0.2 * sd, 0.2, 0.002); a.renderOrder = 7; res.add(a); return a; });
+    windows.push({ ...w, group: g, room, fl, res, arms, nrm, seed, frame: frames.add(at(0, 0, 0.12, 1, 1)), glow: glows.add(w.c[0] + nrm.x * 0.7, w.c[1] + 0.3, w.c[2] + nrm.z * 0.7),
+      heat: 0, target: 0, smoke: 0, burst: 0, resident: null, idx: windows.length,
       floor: Math.round((w.c[1] - 5.4) / 2.48) + 1, world: g.position.clone() });
   }
+  // cada tipo de persona usa la misma imagen con otra celda (texturas clonadas comparten la imagen en la GPU)
+  const personTex = Array.from({ length: PEOPLE.n }, (_, i) => { const t = PEOPLE.tex.clone(); t.repeat.set(1 / PEOPLE.n, 1); t.offset.x = i / PEOPLE.n; t.needsUpdate = true; return t; });
 
   // ---------- partículas
-  const smoke = new Billboards(hi ? 900 : 450, SMOKE_TEX, THREE.NormalBlending, scene); smoke.sort = true;
-  const steam = new Billboards(hi ? 500 : 250, SMOKE_TEX, THREE.NormalBlending, scene); steam.sort = true;
-  const embers = new Billboards(hi ? 600 : 300, GLOW_TEX, THREE.AdditiveBlending, scene);
-  const water = new Billboards(hi ? 1800 : 900, GLOW_TEX, THREE.AdditiveBlending, scene);
-  const wind = new THREE.Vector3(0.25, 0, -0.9);
+  const smoke = new Billboards(hi ? 260 : 150, SMOKE_TEX, THREE.NormalBlending, scene); smoke.sort = true;
+  const steam = new Billboards(hi ? 140 : 80, SMOKE_TEX, THREE.NormalBlending, scene); steam.sort = true;
+  const embers = new Billboards(hi ? 420 : 220, GLOW_TEX, THREE.AdditiveBlending, scene);
+  const water = new Billboards(hi ? 420 : 200, GLOW_TEX, THREE.AdditiveBlending, scene);
+  const wind = new THREE.Vector3(0.05, 0, -0.75);
 
   // ---------- bomberos
   // esqueleto procedural (ver rig.js): una plantilla con huesos, clonada por jugador
@@ -514,7 +467,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   // que el bombero mida 1.86 m sea cual sea el modelo (Meshy lo dejaba en 1.70; Mixamo lo deja en su tamaño)
   const KIT_SCALE = KIT ? 1.86 / Math.max(0.5, new THREE.Box3().setFromObject(FF.kit.scene).getSize(new THREE.Vector3()).y) : 1;
   const crew = [];   // bomberos en la calle (uno por jugador, hasta 6 visibles)
-  const CREW_SPOTS = [[9.2, -3.2], [8.4, 1.8], [10.4, 4.6], [9.8, -7.4], [11.2, 0.2], [8.8, 7.6]];
+  const CREW_SPOTS = [[11.0, 1.3], [9.8, -0.9], [9.8, 3.3], [11.0, -3.2], [11.0, 5.2], [9.8, -5.8]];
   // lobby: dos filas escalonadas, perpendiculares a la cámara (cada bombero con su placa visible)
   // lobby: los bomberos frente al camión (el camión de fondo, con las luces encendidas)
   const LOBBY_CAM = new THREE.Vector3(14.0, 1.55, 4.8), LOBBY_LOOK = new THREE.Vector3(14.65, 1.75, -6);
@@ -528,16 +481,23 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     const slots = [[0, 5.0], [-1.1, 5.0], [1.1, 5.0], [-0.55, 6.3], [0.55, 6.3], [1.65, 6.3]];
     return { lo: Math.min(...slots.map(([k, d]) => (k - 0.5) / d)), hi: Math.max(...slots.map(([k, d]) => (k + 0.5) / d)) };
   })();
+  // zona segura (izquierda de la pantalla, detrás de la cinta) y, al final, detrás de la cuadrilla en la foto
+  const SAFE = []; for (let r = 0; r < 8; r++) for (let k = 0; k < 9; k++) SAFE.push([12.3 - r * 0.86 + rnd(-.12, .12), 6.5 + k * 0.78 + (r % 2) * 0.39 + rnd(-.12, .12)]);
+  SAFE.sort((a, b) => Math.hypot(a[0] - 10, a[1] - 7.4) - Math.hypot(b[0] - 10, b[1] - 7.4));
+  const survivors = new Survivors(72, scene, SAFE, [4.4, -0.4], hi);
+  const streetProps = fireLineTape(scene, [13.4, 14.5], [13.4, 6.5], hi);
   let safeArea = null;
   // pantalla final: fila frente a la cámara, MVP al centro y un poco adelante
-  const PODIUM_CAM = new THREE.Vector3(19.2, 1.3, 7.9);
+  const PODIUM_CAM = new THREE.Vector3(19.2, 1.35, 7.9);
+  const PHOTO = (() => { const d = new THREE.Vector3(-7.9, 0, -5.6).normalize(), r = new THREE.Vector3(-d.z, 0, d.x), out = []; for (let row = 0; row < 5; row++) for (let i = 0; i < 15; i++) { const k = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.66 + (row % 2) * 0.33 + rnd(-.08, .08), p = PODIUM_CAM.clone().addScaledVector(d, 9.4 + row * 0.8).addScaledVector(r, k); out.push([p.x, p.z]); } return out; })();
   const PODIUM_SPOTS = (() => {
     const d = new THREE.Vector3(10.6 - 18.5, 0, 1.6 - 7.2).normalize(), right = new THREE.Vector3(-d.z, 0, d.x);
     const order = [[0, 4.9], [-1.1, 5.4], [1.1, 5.4], [-2.2, 5.9], [2.2, 5.9], [-3.2, 6.3]];
     return order.map(([k, dist]) => { const p = PODIUM_CAM.clone().addScaledVector(d, dist).addScaledVector(right, k); return [p.x, p.z]; });
   })();
   const podiumLook = PODIUM_CAM.clone().addScaledVector(new THREE.Vector3(10.6 - 18.5, 0, 1.6 - 7.2).normalize(), 5.4); podiumLook.y = 1.12;
-  const rimLight = new THREE.SpotLight(0xff6a30, 0, 25, 0.5, 0.8, 1.4); rimLight.position.set(9, 7.5, -1.5); scene.add(rimLight, rimLight.target);
+  const rimLight = new THREE.SpotLight(0xff6a30, 0, 40, 0.5, 0.8, 1.4); rimLight.position.set(9, 7.5, -1.5); scene.add(rimLight, rimLight.target);   // contraluz del podio; en la partida es el reflector que alumbra la fachada
+  const RIM_FINAL = new THREE.Color(0xff6a30), RIM_FLOOD = new THREE.Color(0xdfe8ff);
   const lobbyLight = new THREE.SpotLight(0xffe2c0, 260, 30, 0.36, 0.7, 1.6); lobbyLight.position.set(19, 6, 9); lobbyLight.target.position.set(11, 1, 2); scene.add(lobbyLight, lobbyLight.target);
   const nozzleMat = new THREE.MeshStandardMaterial({ color: 0x9a9a9a, metalness: .9, roughness: .3 });
   const hoseMat = new THREE.MeshStandardMaterial({ color: 0x8a7a55, roughness: .8 });
@@ -563,6 +523,8 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     for (const k of corners) { if (segHitsBox(px, pz, k[0], k[1], B)) continue; const d = Math.hypot(k[0] - px, k[1] - pz) + Math.hypot(tx - k[0], tz - k[1]); if (d < bd) { bd = d; best = k; } }
     return best && fromTruck(best[0], best[1]);
   }   // los bomberos bajan del camión y caminan a su puesto
+  const blobGeo = new THREE.PlaneGeometry(1.5, 1.2); blobGeo.rotateX(-Math.PI / 2);
+  const blobMat = new THREE.MeshBasicMaterial({ map: GLOW_TEX, color: 0x000000, transparent: true, opacity: 0.75, depthWrite: false });
   function addCrew(id, unit) {
     const i = crew.length; if (i >= CREW_SPOTS.length) return null;
     const m = new THREE.Group();
@@ -583,6 +545,8 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     if (!KIT) body.traverse(o => { if (o.isSkinnedMesh && o.userData.part === 11) o.material = faceMaterial(o.material, c.face); });
     setLook(c, unit || 'Engine');
     c.hose = new THREE.Mesh(new THREE.BufferGeometry(), hoseMat); scene.add(c.hose);
+    c.jet = new Jet(NOISE, scene);
+    const blob = new THREE.Mesh(blobGeo, blobMat); blob.position.y = 0.02; blob.renderOrder = 2; m.add(blob);   // sombra de contacto: los pies pisan la calle
     crew.push(c); return c;
   }
   const _hv = new THREE.Vector3(), _hv2 = new THREE.Vector3();
@@ -628,7 +592,8 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   }
   function removeCrew(id) {
     const i = crew.findIndex(c => c.id === id); if (i < 0) return;
-    scene.remove(crew[i].mesh, crew[i].hose); crew.splice(i, 1);
+    crew[i].jet.dispose(); crew[i].hose.geometry.dispose(); scene.remove(crew[i].mesh, crew[i].hose); crew.splice(i, 1);
+    crew.forEach((c, k) => { c.idx = k; c.spot = CREW_SPOTS[k]; });   // cerrar filas: los puestos libres vuelven a quedar disponibles
   }
   function crewWorldPos(c) { return c.mesh.position.clone(); }
 
@@ -656,12 +621,25 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   const ladderMat = new THREE.MeshStandardMaterial({ color: 0xbfbfbf, metalness: .85, roughness: .35 });
   const ladderLen = 20;
   const ladder = new THREE.Group(); boom.add(ladder);
-  for (const s of [-0.38, 0.38]) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.12, ladderLen), ladderMat); r.position.set(s, 0, ladderLen / 2); ladder.add(r); const t = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, ladderLen), ladderMat); t.position.set(s, 0.35, ladderLen / 2); ladder.add(t); }
-  const rungG = new THREE.BoxGeometry(0.76, 0.04, 0.04);
-  for (let z = 0.3; z < ladderLen; z += 0.36) { const r = new THREE.Mesh(rungG, ladderMat); r.position.set(0, 0, z); ladder.add(r); }
-  const basket = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.9, 0.9), new THREE.MeshStandardMaterial({ color: 0x8a0a08, metalness: .4, roughness: .4, transparent: true, opacity: .92 }));
+  {
+    const parts = []; for (const s of [-0.38, 0.38]) { parts.push([s, 0, ladderLen / 2, 0.07, 0.12, ladderLen], [s, 0.35, ladderLen / 2, 0.04, 0.04, ladderLen]); for (let z = 0.5; z < ladderLen; z += 1.1) parts.push([s, 0.18, z, 0.03, 0.34, 0.05]); }
+    for (let z = 0.3; z < ladderLen; z += 0.36) parts.push([0, 0, z, 0.76, 0.04, 0.05]);
+    const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), ladderMat, parts.length);
+    parts.forEach(([x, y, z, a, b, c], i) => im.setMatrixAt(i, new THREE.Matrix4().makeScale(a, b, c).setPosition(x, y, z))); im.frustumCulled = false; ladder.add(im);
+  }
+  // canastilla: piso, postes, barandas y panel rojo con franja reflectiva
+  const basket = new THREE.Group(); {
+    const red = new THREE.MeshStandardMaterial({ color: 0x7d0a08, metalness: .35, roughness: .45 }), ref = new THREE.MeshStandardMaterial({ color: 0xb9c23a, roughness: .35, emissive: 0x2a2d08 });
+    const rails = [], add = (x, y, z, a, b, c) => rails.push([x, y, z, a, b, c]);
+    for (const y of [0.35, 0.72]) for (const z of [-0.45, 0.45]) add(0, y, z, 1.3, 0.045, 0.045);
+    for (const y of [0.35, 0.72]) for (const x of [-0.64, 0.64]) add(x, y, 0, 0.045, 0.045, 0.9);
+    for (const x of [-0.64, 0, 0.64]) for (const z of [-0.45, 0.45]) add(x, 0.36, z, 0.05, 0.75, 0.05);
+    const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), ladderMat, rails.length); rails.forEach(([x, y, z, a, b, c], i) => im.setMatrixAt(i, new THREE.Matrix4().makeScale(a, b, c).setPosition(x, y, z))); im.frustumCulled = false; basket.add(im);
+    const tray = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.34, 0.94), red); tray.position.y = 0.05; basket.add(tray);
+    const st = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.07, 0.96), ref); st.position.y = 0.1; basket.add(st);
+  }
   basket.position.set(0, -0.2, ladderLen + 0.4); ladder.add(basket);
-  const tipLight = new THREE.SpotLight(0xfff2d8, 0, 25, 0.35, 0.6, 1.5); tipLight.position.set(0, 0.6, ladderLen); ladder.add(tipLight); ladder.add(tipLight.target); tipLight.target.position.set(0, 0, ladderLen + 5);
+  const tipLight = new THREE.SpotLight(0xfff2d8, 0, 25, 0.35, 0.6, 1.5); tipLight.position.set(0, 0.6, ladderLen); if (hi) ladder.add(tipLight, tipLight.target); tipLight.target.position.set(0, 0, ladderLen + 5);
   // ---------- detalles del camión y de la calle
   let frontFlash = [], headLight = null;
   {
@@ -733,9 +711,9 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
       const b = box(0.36, 0.03, 0.36, M.black); b.position.y = 0.015; c.add(b);
       const k = cyl(0.025, 0.14, 0.7, M.orange, 16); k.position.y = 0.38; c.add(k);
       for (const [y, r1, r2] of [[0.5, 0.06, 0.078], [0.33, 0.088, 0.104]]) { const st = cyl(r1, r2, 0.09, M.reflect, 16); st.position.y = y; c.add(st); }
-      c.traverse(o => { if (o.isMesh) o.castShadow = hi; }); scene.add(c);
+      c.traverse(o => { if (o.isMesh) o.castShadow = hi; }); scene.add(c); if (x > 13) streetProps.push(c);
     };
-    for (const [x, z] of [[17.4, 7.4], [18.3, 3.5], [18.3, -0.5], [18.3, -4.5], [18.3, -8.5], [12.6, 8.0], [11.8, 9.6], [7.2, 11.5]]) cone(x, z);
+    for (const [x, z] of [[17.4, 7.4], [18.3, 3.5], [18.3, -0.5], [18.3, -4.5], [18.3, -8.5], [13.7, 5.5]]) cone(x, z);
     // extintor en el suelo junto al camión
     const ex = makeProp('extinguisher'); ex.rotation.x = Math.PI; ex.position.copy(atTruck(13.2, 0.56, -4.8)); scene.add(ex);
   }
@@ -777,7 +755,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   if (hi) {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.7, 0.5, 0.8);
+    bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.42, 0.45, 0.92);
     composer.addPass(bloom); composer.addPass(new OutputPass());
   }
   function resize() {
@@ -790,14 +768,14 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   const SHOTS = {
     lobby: { pos: LOBBY_CAM.toArray(), look: LOBBY_LOOK.toArray(), fov: 40 },
     close: { pos: [11, 8.2, 3.5], look: [2.5, 7.95, 0.73], fov: 40 },
-    game: { pos: [23, 3.4, 11.5], look: [3.2, 9.4, -1.2], fov: 48 },
-    final: { pos: PODIUM_CAM.toArray(), look: podiumLook.toArray(), fov: 40 },
+    game: { pos: [24.2, 3.4, 2.2], look: [2.5, 7.55, -0.1], fov: 47 },
+    final: { pos: PODIUM_CAM.toArray(), look: podiumLook.toArray(), fov: 44 },
   };
   const cam = { pos: new THREE.Vector3(...SHOTS.lobby.pos), look: new THREE.Vector3(...SHOTS.lobby.look), tPos: new THREE.Vector3(...SHOTS.lobby.pos), tLook: new THREE.Vector3(...SHOTS.lobby.look), shake: 0, fov: 40, tFov: 40 };
   function setShot(name, instant) {
     const s = SHOTS[name]; cam.tPos.set(...s.pos); cam.tLook.set(...s.look); cam.tFov = s.fov;
     // en pantallas ultra anchas (21:9) se acerca un poco; en 4:3 se aleja
-    const ar = innerWidth / innerHeight; if (name === 'game') cam.tPos.lerp(new THREE.Vector3(...s.look), ar > 2 ? -0.12 : ar < 1.5 ? -0.15 : 0);
+    const ar = innerWidth / innerHeight; if (name === 'game') cam.tPos.lerp(new THREE.Vector3(...s.look), ar < 1.5 ? -0.15 : -0.12);
     if (name === 'lobby' && ar > 2) cam.tPos.lerp(new THREE.Vector3(...s.look), 0.18);
     if (instant) { cam.pos.copy(cam.tPos); cam.look.copy(cam.tLook); cam.fov = cam.tFov; }
   }
@@ -817,7 +795,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   windows.forEach(w => { w.rank = w.world.distanceTo(origin.world) * (w.world.y < origin.world.y ? 1.6 : 1) + Math.random() * 2.5; });
 
   // ---------- residentes
-  function freeWindows() { return windows.filter(w => !w.resident && !(w.busyUntil > state.time)); }
+  function freeWindows() { const f = windows.filter(w => !w.resident && !(w.busyUntil > state.time)), front = f.filter(w => w.face === 'px'); return front.length ? front : f; }
   function spawnResident(info) {
     const free = freeWindows(); if (!free.length) return null;
     // preferimos ventanas cerca del fuego (más dramático), con algo de azar
@@ -828,15 +806,18 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
     free.sort((a, b) => a._s - b._s);
     const w = free[0];
     w.resident = { ...info, t0: state.time, wave: Math.random() * 6 };
-    w.res.visible = true; w.res.material.opacity = 1; w.res.scale.setScalar(1);
+    const k = info.golden ? PEOPLE.n - 1 : Math.random() * (PEOPLE.n - 1) | 0; w.res.material.map = personTex[k]; w.res.material.needsUpdate = true;
+    w.arms.forEach((a, i) => { a.material.map = ARMS[k][i]; a.material.needsUpdate = true; a.visible = !info.golden || i === 0; a.position.x = info.golden ? -0.36 : 0.2 * (i ? 1 : -1); });
+    w.res.visible = true; w.res.material.opacity = 1; w.res.position.y = -0.3; w.burst = 0; w.result = null;
     w.target = Math.max(w.target, 0.55);
     return w;
   }
   function rescueResident(w, hero) {
     if (!w || !w.resident) return;
     w.resident.saving = state.time; w.resident.hero = hero;
+    w.burst = 1; w.result = 's'; survivors.add(state.time, hero ? 3 : 1);
     w.cool = 1.2; setTimeout(() => { w.cool = 0; }, 14000);   // la ventana rescatada se apaga del todo un rato
-    for (let i = 0; i < 25; i++) steam.spawn({ x: w.world.x + w.nrm.x * 0.4 + rnd(-.4, .4), y: w.world.y + rnd(-.3, .5), z: w.world.z + w.nrm.z * 0.4 + rnd(-.4, .4), vx: w.nrm.x * rnd(.2, 1), vy: rnd(.8, 2), vz: w.nrm.z * rnd(.2, 1), size: rnd(.6, 1.2), grow: 1.4, rot: rnd(0, 6), vr: .3, age: 0, life: rnd(2, 3.5), r: .8, g: .78, b: .76, a: .35 });
+    for (let i = 0; i < 9; i++) steam.spawn({ x: w.world.x + w.nrm.x * 0.4 + rnd(-.4, .4), y: w.world.y + rnd(-.3, .5), z: w.world.z + w.nrm.z * 0.4 + rnd(-.4, .4), vx: w.nrm.x * rnd(.2, 1), vy: rnd(.8, 2), vz: w.nrm.z * rnd(.2, 1), size: rnd(.6, 1.2), grow: 1.4, rot: rnd(0, 6), vr: .3, age: 0, life: rnd(1.4, 2.4), r: .5, g: .46, b: .43, a: .3 });
     // chorro de agua: el bombero dueño (o el más cercano libre) apunta a esa ventana
     const c = crew.find(c => c.id === w.resident.pid) || crew[Math.random() * crew.length | 0];
     if (c) { c.aim = w; c.spray = 4.5; if (c.id === w.resident.pid) c.cheerNext = true; }
@@ -845,92 +826,100 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   }
   function loseResident(w) {
     if (!w || !w.resident) return;
-    w.resident.losing = state.time; w.heat = 1; w.target = 1; w.smoke = 1;
+    w.burst = 1; w.result = 'l'; w.resident.losing = state.time; w.heat = 1; w.target = 1; w.smoke = 1;
     const owner = crew.find(c => c.id === w.resident.pid); if (owner) owner.anim.sad = 2;
     // fogonazo: humo y chispas extra
-    for (let i = 0; i < 40; i++) emitSmoke(w, 1.5, true);
+    for (let i = 0; i < 12; i++) emitSmoke(w, 1.1, true);
     for (let i = 0; i < 60; i++) emitEmber(w, 2);
   }
 
   function emitSmoke(w, k = 1, burst) {
     const p = w.world.clone().addScaledVector(w.nrm, 0.35); p.y += w.h * 0.45;
-    smoke.spawn({ x: p.x + rnd(-.4, .4), y: p.y, z: p.z + rnd(-.4, .4), vx: w.nrm.x * rnd(.3, 1) * (burst ? 3 : 1), vy: rnd(1.2, 2.2) * (burst ? 1.6 : 1), vz: w.nrm.z * rnd(.3, 1) * (burst ? 3 : 1), size: rnd(1.0, 1.8) * k, grow: rnd(1.0, 1.9), rot: rnd(0, 6), vr: rnd(-.4, .4), age: 0, life: rnd(6, 11), r: 0, g: 0, b: 0, a: 0, heat: 1, dark: rnd(.015, .05) });
+    smoke.spawn({ x: p.x + rnd(-.4, .4), y: p.y, z: p.z + rnd(-.4, .4), vx: w.nrm.x * rnd(.05, .4) * (burst ? 3 : 1), vy: rnd(1.6, 2.8) * (burst ? 1.6 : 1), vz: w.nrm.z * rnd(.3, 1) * (burst ? 3 : 1), size: rnd(.7, 1.3) * k, grow: rnd(.55, 1.0), rot: rnd(0, 6), vr: rnd(-.35, .35), age: 0, life: rnd(4, 7), r: 0, g: 0, b: 0, a: 0, heat: 1, dark: rnd(.015, .05) });
   }
   function emitEmber(w, k = 1) {
     const p = w.world.clone().addScaledVector(w.nrm, 0.3); p.y += rnd(-.3, .8);
     embers.spawn({ x: p.x + rnd(-.5, .5), y: p.y, z: p.z + rnd(-.5, .5), vx: w.nrm.x * rnd(0, 2) * k + rnd(-.5, .5), vy: rnd(1.5, 4) * k, vz: w.nrm.z * rnd(0, 2) * k + rnd(-.5, .5), size: rnd(.04, .09), rot: 0, age: 0, life: rnd(1.5, 3.5), r: 1, g: rnd(.35, .6), b: .1, a: 1, ph: rnd(0, 6) });
   }
   const tmpV = new THREE.Vector3();
-  function emitWater(c) {
-    const from = new THREE.Vector3(); c.tip.getWorldPosition(from);
-    const to = c.aim.world.clone().addScaledVector(c.aim.nrm, -0.2);
-    const dir = to.clone().sub(from); const dist = dir.length();
-    const T = dist / 17, vx = dir.x / T, vz = dir.z / T, vy = dir.y / T + 0.5 * 9.8 * T;
-    for (let i = 0; i < 14; i++) { const k = rnd(.96, 1.04); water.spawn({ x: from.x, y: from.y, z: from.z, vx: vx * k + rnd(-.3, .3), vy: vy * k + rnd(-.3, .3), vz: vz * k + rnd(-.3, .3), size: rnd(.07, .17), rot: 0, age: 0, life: T * rnd(1, 1.12), r: .6, g: .75, b: 1, a: .5, tgt: c.aim }); }
+  const _from = new THREE.Vector3(), _to = new THREE.Vector3();
+  // salpicaduras donde el chorro golpea la ventana, y gotas sueltas que caen
+  function emitWater(c, dt) {
+    const w = c.aim; w.heat = Math.max(0, w.heat - dt * 0.3);
+    if (Math.random() < dt * 26) water.spawn({ x: _to.x + w.nrm.x * .25, y: _to.y, z: _to.z + w.nrm.z * .25, vx: w.nrm.x * rnd(.6, 2.6) + rnd(-.8, .8), vy: rnd(.2, 2.6), vz: w.nrm.z * rnd(.6, 2.6) + rnd(-1.4, 1.4), size: rnd(.03, .09), rot: 0, age: 0, life: rnd(.4, .9), r: .8, g: .75, b: .7, a: .5 });
+    if (Math.random() < dt * 5) steam.spawn({ x: _to.x + w.nrm.x * .3 + rnd(-.3, .3), y: _to.y + rnd(-.2, .3), z: _to.z + rnd(-.3, .3), vx: w.nrm.x * rnd(.2, .7), vy: rnd(.6, 1.4), vz: rnd(-.5, .1), size: rnd(.4, .8), grow: .8, rot: rnd(0, 6), vr: .3, age: 0, life: rnd(1, 1.9), r: .5, g: .45, b: .42, a: .3 });
   }
 
   // ---------- bucle
   const clock = new THREE.Clock();
   let sirenOn = true, emitAcc = 0;
-  function update() {
-    const dt = Math.min(clock.getDelta(), 0.05); state.time += dt; const t = state.time;
+  // step/draw: sólo para pruebas (avanzar el mundo sin dibujar)
+  function update(step, draw = true) {
+    const real = clock.getDelta(), dt = step ?? Math.min(real, 0.05); state.time += dt; const t = state.time;
+    renderer.info.reset(); if (step == null) tuneQuality(real);
     updateTargets();
     let hot = 0, hx = 0, hy = 0, hz = 0;
     for (const w of windows) {
       w.heat = lerp(w.heat, w.target, 1 - Math.exp(-dt * (w.target > w.heat ? 1.4 : 2.2)));
       w.smoke = lerp(w.smoke, w.resident && !w.resident.saving ? clamp((t - w.resident.t0) / w.resident.time, 0, 1) : w.heat * 0.4, 1 - Math.exp(-dt * 2));
-      w.room.material.uniforms.uTime.value = t; w.room.material.uniforms.uHeat.value = w.heat; w.room.material.uniforms.uSmoke.value = w.smoke;
-      const showF = w.heat > 0.35;
-      w.flames.forEach((f, i) => {
-        f.visible = showF; if (!showF) return;
-        f.material.uniforms.uTime.value = t; f.material.uniforms.uPower.value = clamp((w.heat - 0.35) / 0.5, 0, 1) * (0.75 + 0.25 * Math.sin(t * 3 + i * 2));
-        if (i === 0) { f.scale.set(w.w * 1.1, w.h * 1.15, 1); f.position.y = 0; }   // fuego dentro del cuarto
-        else { const sc = 0.6 + w.heat * 1.5; f.scale.set(sc * 0.95, sc * 1.7, 1); f.position.y = w.h * 0.35 + sc * 0.95; }   // lenguas que salen por arriba
-      });
-      w.halo.material.opacity = w.heat * (0.22 + 0.06 * Math.sin(t * 9 + w.idx));
-      if (w.heat > 0.2) { hot += w.heat; hx += w.world.x * w.heat; hy += w.world.y * w.heat; hz += w.world.z * w.heat; }
-      // emisión
-      if (w.heat > 0.25 && Math.random() < dt * (4 + w.heat * 12) * (hi ? 1 : 0.6)) emitSmoke(w, 0.8 + w.heat * 0.7);
+      rooms.set(w.room, w.heat, w.smoke);
+      const fk = clamp((w.heat - 0.2) / 0.8, 0, 1), calm = w.resident && w.resident.saving == null && w.resident.losing == null ? 0.45 : 1;   // con alguien asomado, el fuego sale por los lados y se le ve la cara
+      flames.set(w.fl[0], fk * calm * 0.85, 0.85); flames.set(w.fl[1], fk > 0.25 ? fk * (calm < 1 ? 0.0 : 1) : 0, 0.95); flames.set(w.fl[2], fk > 0.3 ? fk * 0.85 : 0, 0.85);
+      const gl = w.heat * w.heat * (0.8 + 0.2 * Math.sin(t * 11 + w.seed * 9)); glows.set(w.glow, gl * 0.30, gl * 0.085, gl * 0.012, 3.4);
+      w.burst = Math.max(0, w.burst - dt * 1.1);
+      if (w.resident || w.burst > 0) {
+        const r = w.resident, k = r && r.saving == null && r.losing == null ? clamp(r.left ?? 1 - (t - r.t0) / r.time, 0, 1) : 1, st = w.result;
+        const [cr, cg, cb] = st === 's' ? [.12, 1.1, .42] : st === 'l' ? [1.2, .14, .06] : k > .5 ? [.12, 1.0, .42] : k > .25 ? [1.2, .62, .05] : [1.4, .15, .06];
+        frames.set(w.frame, k, st ? Math.min(1, w.burst * 1.6) : 1, r && r.golden ? 1 : 0, st ? w.burst : 0, cr, cg, cb);
+      } else frames.set(w.frame, 0, 0, 0, 0, 0, 0, 0);
+      hot += w.heat; hx += w.world.x * w.heat; hy += w.world.y * w.heat; hz += w.world.z * w.heat;
+      if (w.heat > 0.25 && Math.random() < dt * (0.5 + w.heat * 1.9) * (hi ? 1 : 0.6) * (w.resident ? 0.5 : 1)) emitSmoke(w, 0.8 + w.heat * 0.5);
       if (w.heat > 0.5 && Math.random() < dt * 6 * w.heat) emitEmber(w);
       // residente
       const r = w.resident;
       if (r) {
         // brazos arriba agitándose (más desesperado a medida que sube el humo)
         const urg = 1 + w.smoke * 1.5, ph = t * 6 * urg + r.wave;
-        w.arms[0].rotation.z = Math.PI - 0.45 + Math.sin(ph) * 0.5; w.arms[1].rotation.z = Math.PI + 0.45 - Math.sin(ph + 0.6) * 0.5;
-        w.arms[0].material.opacity = w.res.material.opacity;
-        w.res.position.x = Math.sin(t * 1.3 + r.wave) * 0.12; w.res.rotation.z = Math.sin(t * 2.1 + r.wave) * 0.05;
-        if (r.saving != null) { w.arms[0].rotation.z = lerp(w.arms[0].rotation.z, 0.3, 0.1); w.arms[1].rotation.z = lerp(w.arms[1].rotation.z, -0.3, 0.1); }
-        if (r.saving != null) {
-          const k = (t - r.saving) / 2.2; w.res.material.opacity = clamp(1 - k, 0, 1); w.res.position.y = -0.2 - k * 0.3;
-          if (k >= 1) { w.resident = null; w.res.visible = false; w.busyUntil = t + 4; }
+        w.arms[0].rotation.z = 0.5 + Math.sin(ph) * 0.28; w.arms[1].rotation.z = -0.35 - Math.sin(ph * 0.8 + 0.6) * 0.5;
+        w.arms[0].material.opacity = w.arms[1].material.opacity = w.res.material.opacity;
+        w.res.position.x = Math.sin(t * 1.3 + r.wave) * 0.07; w.res.rotation.z = Math.sin(t * 2.1 + r.wave) * 0.035;
+                if (r.saving != null) {
+          const k = (t - r.saving) / 1.1; w.res.material.opacity = clamp(1.4 - k * 1.4, 0, 1); w.res.position.y = -0.3 - k * k * 0.5;
+          if (k >= 1) { w.resident = null; w.res.visible = false; w.busyUntil = t + 3; }
         } else if (r.losing != null) {
           const k = (t - r.losing) / 1.6; w.res.material.opacity = clamp(1 - k, 0, 1);
-          if (k >= 1) { w.resident = null; w.res.visible = false; w.busyUntil = t + 6; }
+          if (k >= 1) { w.resident = null; w.res.visible = false; w.busyUntil = t + 4; }
         }
       }
     }
+    flames.update(t); rooms.update(t); frames.update(t); glows.update(); survivors.update(dt, t, fireLight.position);
     // luz del incendio: centro ponderado del calor
-    if (hot > 0) { fireLight.position.lerp(tmpV.set(hx / hot + 3, hy / hot, hz / hot + 1), 0.05); }
-    fireLight.intensity = (25 + hot * 9) * (0.85 + 0.15 * Math.sin(t * 17) * Math.sin(t * 5.3));
+    if (hot > 0) { fireLight.position.lerp(tmpV.set(hx / hot + 4.6, hy / hot, hz / hot + 1), 0.05); }
+    const flick = 0.88 + 0.12 * Math.sin(t * 13) * Math.sin(t * 5.3);
+    fireLight.intensity = (20 + hot * 5.5) * flick * (hi ? 1 : 0.85); fireSpot.intensity = (30 + hot * 16) * flick; wet.set(t, clamp(hot / 11, 0.12, 1.15) * (hi ? 1 : 0.4));
     // sirenas
     const ph = (t * 2.2) % 1;
-    sirenR.intensity = state.sirens ? (ph < 0.25 || (ph > 0.5 && ph < 0.6) ? 40 : 0) : 0;
-    sirenB.intensity = state.sirens ? (ph > 0.25 && ph < 0.45 || ph > 0.75 ? 40 : 0) : 0;
-    barR.material.color.setScalar(0).r = sirenR.intensity ? 3 : 0.2; barB.material.color.setRGB(0, 0, sirenB.intensity ? 3 : 0.2);
+    const soft = state.softFlash;   // destellos suaves: sube y baja despacio en vez de parpadear
+    const sR = soft ? 0.5 + 0.5 * Math.sin(t * 2.2) : ph < 0.25 || (ph > 0.5 && ph < 0.6) ? 1 : 0, sB = soft ? 1 - sR : ph > 0.25 && ph < 0.45 || ph > 0.75 ? 1 : 0;
+    const sk = state.sirens ? (soft ? 14 : 34) : 0;
+    if (hi) { sirenR.intensity = sk * sR; sirenB.intensity = sk * sB; } else { sirenR.intensity = sk * Math.max(sR, sB); sirenR.color.setHex(sB > sR ? 0x2050ff : 0xff1020); }
+    
     // escalera
     const L = ladderState, ease = 1 - Math.exp(-dt * 1.2);
     L.yaw = lerp(L.yaw, L.yawT, ease); L.pitch = lerp(L.pitch, L.pitchT, ease); L.ext = lerp(L.ext, L.extT, ease * 0.8);
-    turret.rotation.y = L.yaw; boom.rotation.x = -L.pitch; ladder.scale.z = L.ext; basket.scale.z = 1 / L.ext; basket.visible = !!L.target || Math.abs(L.yaw) > 0.3; tipLight.intensity = L.target ? 120 : 0;
+    turret.rotation.y = L.yaw; boom.rotation.x = -L.pitch; ladder.scale.z = L.ext; basket.scale.z = 1 / L.ext; basket.visible = !!L.target || Math.abs(L.yaw) > 0.3; tipLight.intensity = L.target ? 34 : 0;
     // bomberos
     const lobby = state.mode === 'lobby';
     const finale = state.mode === 'final';
-    lobbyLight.intensity = lerp(lobbyLight.intensity, lobby ? 150 : finale ? 170 : 0, 1 - Math.exp(-dt * 2));
-    rimLight.intensity = lerp(rimLight.intensity, finale ? 70 : 0, 1 - Math.exp(-dt * 2));
+    lobbyLight.intensity = lerp(lobbyLight.intensity, lobby ? 165 : finale ? 230 : 150, 1 - Math.exp(-dt * 2));
+    rimLight.intensity = lerp(rimLight.intensity, finale ? 90 : state.mode === 'game' ? 380 : 0, 1 - Math.exp(-dt * 2));
+    rimLight.color.copy(finale ? RIM_FINAL : RIM_FLOOD);
+    if (finale) rimLight.position.set(9, 7.5, -1.5); else { rimLight.position.set(18.5, 1.4, 6.6); rimLight.target.position.set(2.5, 9.2, -0.4); }
     if (finale) { lobbyLight.position.set(PODIUM_CAM.x - 3, 9, PODIUM_CAM.z + 3); lobbyLight.target.position.set(podiumLook.x, 0.8, podiumLook.z); rimLight.target.position.set(podiumLook.x, 1, podiumLook.z); }
-    else { lobbyLight.position.set(15.2, 3.6, 5.8); lobbyLight.target.position.set(14.4, 0.9, -1.2); }
+    else if (!lobby) { lobbyLight.position.set(23, 7.5, 9); lobbyLight.target.position.set(10.4, 0.8, 0.6); lobbyLight.angle = 0.62; }   // en la partida: luz de calle sobre la espalda de la cuadrilla
+    else { lobbyLight.angle = 0.36; lobbyLight.position.set(15.2, 3.6, 5.8); lobbyLight.target.position.set(14.4, 0.9, -1.2); }
     // luces del frente del camión: destellos alternos + faros encendidos en el lobby
-    if (frontFlash.length) { const fp = (t * 3) % 1; frontFlash[0].material.color.setRGB(fp < 0.5 ? 3 : 0.15, 0.05, 0.05); frontFlash[1].material.color.setRGB(0.05, 0.1, fp >= 0.5 ? 3 : 0.15); if (frontFlash[2]) frontFlash[2].material.color.setRGB(0.05, 0.1, (fp + 0.25) % 1 < 0.5 ? 3 : 0.15); }
+    if (frontFlash.length) { const fp = (t * (soft ? 0.7 : 1.8)) % 1, FB = soft ? 1.4 : 2.6; frontFlash[0].material.color.setRGB(fp < 0.5 ? FB : 0.15, 0.05, 0.05); frontFlash[1].material.color.setRGB(0.05, 0.1, fp >= 0.5 ? FB : 0.15); if (frontFlash[2]) frontFlash[2].material.color.setRGB(0.05, 0.1, (fp + 0.25) % 1 < 0.5 ? FB : 0.15); }
     if (headLight) headLight.intensity = lerp(headLight.intensity, 8, 1 - Math.exp(-dt * 2));
     const game = state.mode === 'game';
     state.ft = finale ? (state.ft || 0) + dt : 0;
@@ -959,6 +948,8 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
       c.anim.pose = finale && speed < 0.2 && dist < 0.3 ? c.pose : null;
       c.prop.visible = calm && !(KIT ? c.anim.handBusy : c.anim.pose && BUSY_HAND.has(c.anim.pose));
       c.anim.won = state.won !== false;
+      c.nozzle.updateWorldMatrix(true, false); c.tip.updateWorldMatrix(false, false); c.tip.getWorldPosition(_from); if (aim) (c.jetTo ||= new THREE.Vector3()).copy(aim.world).addScaledVector(aim.nrm, 0.1);
+      c.jet.update(dt, t + c.idx, _from, c.jetTo, !!aim, camera, 0.35);
       const pitchT = aim ? clamp(Math.atan2(aim.world.y - 1.2, Math.hypot(aim.world.x - p.x, aim.world.z - p.z)) * 0.8, 0, 0.75) : -0.25;
       c.anim.aimPitch = lerp(c.anim.aimPitch, pitchT, 1 - Math.exp(-dt * 4));
       c.nozzle.rotation.x = -c.anim.aimPitch + (aim ? Math.sin(t * 23) * 0.008 : 0);   // leve vibración por la presión
@@ -972,7 +963,7 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
         c.prop.parent.getWorldQuaternion(_pq); c.prop.quaternion.setFromUnitVectors(_Y, _pd).premultiply(_pq.invert());
       }
       if (!calm && ((c.hoseT -= dt) <= 0)) { rebuildHose(c); c.hoseT = speed > 0 ? 0.08 : aim ? 0.25 : 0.6; }
-      if (aim) { c.spray -= dt; emitWater(c); if (c.spray <= 0 && c.cheerNext) { c.anim.cheer = 1.4; c.cheerNext = false; } }
+      if (aim) { c.spray -= dt; _to.copy(c.jetTo); if (c.jet.k > 0.95) emitWater(c, dt); if (c.spray <= 0 && c.cheerNext) { c.anim.cheer = 1.4; c.cheerNext = false; } }
       else if (state.mode === 'game' && speed < 0.1 && Math.random() < dt * 0.15) { const hotW = windows.filter(w => w.heat > 0.5); if (hotW.length) { c.aim = hotW[Math.random() * hotW.length | 0]; c.spray = rnd(2, 4); } }
     }
     // partículas
@@ -981,19 +972,13 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
       o.vx += (wind.x * 1.4 - o.vx) * dt * 0.3; o.vz += (wind.z * 1.4 - o.vz) * dt * 0.3; o.vy *= 1 - dt * 0.12;
       o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt; o.size += o.grow * dt; o.rot += o.vr * dt;
       o.heat = Math.max(0, 1 - o.age * 1.3);
-      const lit = o.heat * o.heat;   // humo iluminado desde abajo por las llamas
-      o.r = o.dark + lit * 0.55 + 0.02; o.g = o.dark + lit * 0.17 + 0.016; o.b = o.dark + lit * 0.04 + 0.014;
-      o.a = clamp(k < 0.06 ? k / 0.06 : 1 - (k - 0.06) / 0.94, 0, 1) * 0.85;
+      const lit = o.heat * o.heat, up = 0.05 * k;   // humo iluminado desde abajo por las llamas; arriba toma el gris del cielo
+      o.r = o.dark + lit * 0.5 + 0.035 + up; o.g = o.dark + lit * 0.14 + 0.026 + up; o.b = o.dark + lit * 0.03 + 0.024 + up;
+      o.a = clamp(k < 0.14 ? k / 0.14 : 1 - (k - 0.14) / 0.86, 0, 1) * 0.62;
     });
-    steam.update(dt, camera, (o, dt) => { const k = o.age / o.life; o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt; o.size += o.grow * dt; o.rot += o.vr * dt; o.a = (1 - k) * 0.35; });
+    steam.update(dt, camera, (o, dt) => { const k = o.age / o.life; o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt; o.size += o.grow * dt; o.rot += o.vr * dt; o.a = Math.min(1, k * 6) * (1 - k) * 0.26; });
     embers.update(dt, camera, (o, dt) => { o.vy -= dt * 0.6; o.vx += Math.sin(state.time * 3 + o.ph) * dt * 2 + wind.x * dt; o.vz += Math.cos(state.time * 2.6 + o.ph) * dt * 2 + wind.z * dt; o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt; o.a = (1 - o.age / o.life) * (0.6 + 0.4 * Math.sin(state.time * 20 + o.ph)); });
-    water.update(dt, camera, (o, dt) => {
-      o.vy -= 9.8 * dt; o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt; o.size += dt * 0.45; o.a = 0.5 * (1 - 0.5 * o.age / o.life);
-      if (o.age >= o.life * 0.97 && o.tgt) { // impacto: vapor
-        if (Math.random() < 0.25) steam.spawn({ x: o.x, y: o.y, z: o.z, vx: rnd(-.3, .3) + o.tgt.nrm.x, vy: rnd(.8, 1.8), vz: rnd(-.3, .3) + o.tgt.nrm.z, size: rnd(.5, 1), grow: 1.2, rot: rnd(0, 6), vr: .3, age: 0, life: rnd(1.5, 2.5), r: .75, g: .72, b: .7, a: .3 });
-        o.tgt.heat = Math.max(0, o.tgt.heat - 0.004); o.tgt = null;
-      }
-    });
+    water.update(dt, camera, (o, dt) => { o.vy -= 9.8 * dt; o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt; o.a = 0.55 * (1 - o.age / o.life); });
     // cámara
     cam.pos.lerp(cam.tPos, 1 - Math.exp(-dt * 0.9)); cam.look.lerp(cam.tLook, 1 - Math.exp(-dt * 0.9)); cam.fov = lerp(cam.fov, cam.tFov, 1 - Math.exp(-dt));
     cam.shake = Math.max(0, cam.shake - dt * 1.5);
@@ -1009,11 +994,26 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
       const shift = (nl + nr) / 2 - ((span.hi + span.lo) / 2) / tanH;                        // mover la imagen al centro del hueco
       camera.setViewOffset(vw, vh, -shift * vw / 2, 0, vw, vh);
     } else if (camera.view && camera.view.enabled) camera.clearViewOffset();
+    if (state.mode === 'final' || state.mode === 'game') { const need = state.mode === 'final' ? 0.66 : 0.52, asp = innerWidth / innerHeight; fov = Math.max(fov, Math.min(75, THREE.MathUtils.radToDeg(2 * Math.atan(need / asp)))); }   // pantallas angostas: que quepan todos
     camera.fov = fov; camera.updateProjectionMatrix(); camera.lookAt(cam.look);
-    if (state.mode === 'final') { const k = Math.min(state.ft, 14) / 14; camera.position.lerp(cam.look, k * 0.14); camera.lookAt(cam.look); }
     if (state.camOverride) { camera.position.copy(state.camOverride[0]); camera.lookAt(state.camOverride[1]); }
-    if (composer) composer.render(); else renderer.render(scene, camera);
+    if (!draw) { camera.updateMatrixWorld(); return; }
+    if (hi) renderer.shadowMap.needsUpdate = (frameN++ & 1) === 0;   // sombras a media frecuencia
+    if (composer && useBloom) composer.render(); else renderer.render(scene, camera);
   }
+  // ---------- calidad automática: si el PC no alcanza, baja la resolución del 3D (los textos no cambian) y luego apaga el brillo
+  let frameN = 0, useBloom = true, qT = 0, qN = 0, qS = 0, scaleK = 1, ups = 0; const basePR = renderer.getPixelRatio();
+  renderer.info.autoReset = false;
+  function setScale(k) { scaleK = k; renderer.setPixelRatio(basePR * k); if (composer) { composer.setPixelRatio(basePR * k); } resize(); }
+  function tuneQuality(real) {
+    if (real > 0.5) { qT = qN = qS = 0; return; }        // pestaña oculta o carga: no cuenta
+    qT += real; qN++; qS += real; if (qT < 2.5) return;
+    const avg = qS / qN; state.fps = 1 / avg; qT = qN = qS = 0; if (state.time < 4) return;
+    if (avg > 1 / 27) { if (scaleK > 0.62) setScale(Math.max(0.6, scaleK * 0.84)); else if (useBloom && composer) useBloom = false; ups = Math.max(ups, 1); }
+    else if (avg < 1 / 55 && scaleK < 1 && ups < 3) { ups++; setScale(Math.min(1, scaleK * 1.12)); }
+  }
+  function diagnostics() { const i = renderer.info; return { fps: Math.round(state.fps || 0), calls: i.render.calls, tris: i.render.triangles, textures: i.memory.textures, geometries: i.memory.geometries, scale: +scaleK.toFixed(2), bloom: !!composer && useBloom, quality }; }
+  window.__THREE_GAME_DIAGNOSTICS__ = diagnostics;
 
   // proyección a pantalla (para etiquetas HTML)
   function toScreen(v3) {
@@ -1023,9 +1023,11 @@ export async function createWorld(canvas, { quality = 'high', onProgress } = {})
   function shake(k) { cam.shake = Math.max(cam.shake, k); }
 
   return {
-    renderer, scene, camera, windows, crew, state, update, setFire, setShot, spawnResident, rescueResident, loseResident,
+    renderer, scene, camera, windows, crew, state, update, diagnostics, survivors, setFire, setShot, spawnResident, rescueResident, loseResident,
     addCrew, removeCrew, setCrewUnit(id, unit) { const c = crew.find(c => c.id === id); if (c) setLook(c, unit); }, crewWorldPos, toScreen, shake, aimLadderAt, crewIndex: c => crew.indexOf(c),
-    setMode(m) { state.mode = m; if (m !== 'final') for (const c of crew) { c.podium = null; c.pose = null; } },
+    setMode(m) { state.mode = m; for (const o of streetProps) o.visible = m !== 'final'; survivors.spots = m === 'final' ? PHOTO : SAFE; if (m !== 'game') for (const w of windows) { w.resident = null; w.res.visible = false; w.burst = 0; w.result = null; }
+      if (m === 'final') { aimLadderAt(null); for (const c of crew) { c.aim = null; c.spray = 0; } }
+      if (m === 'lobby' || m === 'game') survivors.clear(); else survivors.list.forEach((p, i) => { const q = PHOTO[i % PHOTO.length]; p.x = p.tx = q[0]; p.z = p.tz = q[1]; p.t0 = 0; p.look = Math.PI + rnd(-.25, .25); }); if (m !== 'final') for (const c of crew) { c.podium = null; c.pose = null; } },
     // ranking: [{ id, pose }] en orden (el primero es el MVP)
     setPodium(list, won) { state.won = won; for (const c of crew) { c.podium = null; c.pose = null; } list.slice(0, PODIUM_SPOTS.length).forEach((e, i) => { const c = crew.find(c => c.id === e.id); if (c) { c.podium = i; c.pose = e.pose; } }); },
     setSafeArea(a) { safeArea = a; },

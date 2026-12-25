@@ -1,0 +1,280 @@
+{
+ "schema": "sound-effects/1",
+ "title": "Fire Rescue",
+ "variants": 3,
+ "level": {
+  "mode": "match",
+  "ceiling_dbtp": -1,
+  "limit_db": 6,
+  "target_lufs": -20
+ },
+ "style": {
+  "space": {
+   "size": 1.1,
+   "decay": 0.7,
+   "mix": 0.12
+  },
+  "tilt_db": -0.5
+ },
+ "sounds": [
+  {
+   "id": "join",
+   "category": "ui",
+   "recipe": "ui.notify",
+   "params": {
+    "base_hz": 880
+   },
+   "variants": 1,
+   "notes": "llega un bombero (cada jugador con su nota)"
+  },
+  {
+   "id": "help",
+   "category": "ui",
+   "recipe": "ui.open",
+   "trim_db": -6,
+   "notes": "aparece alguien en una ventana"
+  },
+  {
+   "id": "rescued",
+   "category": "ui",
+   "recipe": "ui.success",
+   "params": {
+    "base_hz": 587.33,
+    "ring": 0.6,
+    "sparkle": 0.5
+   },
+   "notes": "persona a salvo; sube de tono con la racha"
+  },
+  {
+   "id": "hero",
+   "category": "magic",
+   "recipe": "magic.heal",
+   "params": {
+    "base_hz": 587.33
+   },
+   "trim_db": 2,
+   "variants": 1,
+   "notes": "familia completa a salvo"
+  },
+  {
+   "id": "lost",
+   "category": "ui",
+   "notes": "no se alcanzó a salvar: boop amable + golpe sordo lejano, sin zumbido",
+   "trim_db": -3,
+   "layers": [
+    {
+     "source": {
+      "type": "osc",
+      "wave": "sine"
+     },
+     "start": 0,
+     "length": 0.16,
+     "pitch": [
+      [
+       0,
+       392
+      ],
+      [
+       0.16,
+       350
+      ]
+     ],
+     "env": {
+      "attack": 0.008,
+      "decay": 0.152
+     }
+    },
+    {
+     "source": {
+      "type": "osc",
+      "wave": "triangle"
+     },
+     "start": 0,
+     "length": 0.12,
+     "pitch": [
+      [
+       0,
+       392
+      ],
+      [
+       0.12,
+       355
+      ]
+     ],
+     "env": {
+      "attack": 0.008,
+      "decay": 0.112
+     },
+     "gain_db": -14
+    },
+    {
+     "source": {
+      "type": "osc",
+      "wave": "sine"
+     },
+     "start": 0.14,
+     "length": 0.3,
+     "pitch": [
+      [
+       0,
+       311
+      ],
+      [
+       0.3,
+       262
+      ]
+     ],
+     "env": {
+      "attack": 0.01,
+      "decay": 0.29
+     },
+     "vibrato": {
+      "rate_hz": 7,
+      "depth_cents": 25
+     }
+    },
+    {
+     "source": {
+      "type": "osc",
+      "wave": "triangle"
+     },
+     "start": 0.14,
+     "length": 0.2,
+     "pitch": [
+      [
+       0,
+       311
+      ],
+      [
+       0.2,
+       270
+      ]
+     ],
+     "env": {
+      "attack": 0.01,
+      "decay": 0.19
+     },
+     "gain_db": -14
+    },
+    {
+     "source": {
+      "type": "noise",
+      "color": "brown"
+     },
+     "start": 0,
+     "length": 0.7,
+     "env": {
+      "attack": 0.03,
+      "decay": 0.66
+     },
+     "filter": {
+      "type": "lowpass",
+      "cutoff": [
+       [
+        0,
+        900
+       ],
+       [
+        0.7,
+        160
+       ]
+      ]
+     },
+     "gain_db": -15
+    }
+   ],
+   "vary": {
+    "pitch_cents": 40,
+    "time_pct": 4
+   }
+  },
+  {
+   "id": "tick",
+   "category": "impact",
+   "recipe": "impact.wood_knock",
+   "params": {
+    "base_hz": 440,
+    "length": 0.14
+   },
+   "trim_db": -7,
+   "notes": "a alguien le queda menos de un cuarto del tiempo"
+  },
+  {
+   "id": "count",
+   "category": "impact",
+   "recipe": "impact.metal_clang",
+   "params": {
+    "base_hz": 587.33,
+    "ring": 0.45,
+    "hardness": 0.6
+   },
+   "variants": 1,
+   "notes": "campana de estación: 3, 2, 1"
+  },
+  {
+   "id": "go",
+   "category": "impact",
+   "recipe": "impact.metal_clang",
+   "params": {
+    "base_hz": 880,
+    "ring": 0.8,
+    "hardness": 0.7
+   },
+   "variants": 1,
+   "trim_db": 1,
+   "notes": "campana final: ¡salen!"
+  },
+  {
+   "id": "streak",
+   "category": "magic",
+   "recipe": "magic.cast",
+   "params": {
+    "base_hz": 293.66,
+    "length": 0.7
+   },
+   "trim_db": -3,
+   "notes": "racha de 3, 6, 9…"
+  }
+ ],
+ "flows": [
+  {
+   "name": "rescue",
+   "sounds": [
+    "help",
+    "tick",
+    "tick",
+    "rescued"
+   ],
+   "gap": 0.3
+  },
+  {
+   "name": "hero rescue",
+   "sounds": [
+    "help",
+    "tick",
+    "hero"
+   ],
+   "gap": 0.3
+  },
+  {
+   "name": "lost",
+   "sounds": [
+    "help",
+    "tick",
+    "tick",
+    "lost"
+   ],
+   "gap": 0.3
+  },
+  {
+   "name": "countdown",
+   "sounds": [
+    "count",
+    "count",
+    "count",
+    "go"
+   ],
+   "gap": 0.6
+  }
+ ]
+}

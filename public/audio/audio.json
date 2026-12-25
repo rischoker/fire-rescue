@@ -1,0 +1,80 @@
+{
+ "sfx": {
+  "count": {
+   "files": [
+    "sfx/count_1.mp3"
+   ],
+   "bus": "sfx"
+  },
+  "go": {
+   "files": [
+    "sfx/go_1.mp3"
+   ],
+   "bus": "sfx"
+  },
+  "help": {
+   "files": [
+    "sfx/help_1.mp3",
+    "sfx/help_2.mp3",
+    "sfx/help_3.mp3"
+   ],
+   "bus": "ui"
+  },
+  "hero": {
+   "files": [
+    "sfx/hero_1.mp3"
+   ],
+   "bus": "sfx"
+  },
+  "join": {
+   "files": [
+    "sfx/join_1.mp3"
+   ],
+   "bus": "ui"
+  },
+  "lost": {
+   "files": [
+    "sfx/lost_1.mp3",
+    "sfx/lost_2.mp3",
+    "sfx/lost_3.mp3"
+   ],
+   "bus": "sfx"
+  },
+  "rescued": {
+   "files": [
+    "sfx/rescued_1.mp3",
+    "sfx/rescued_2.mp3",
+    "sfx/rescued_3.mp3"
+   ],
+   "bus": "sfx"
+  },
+  "streak": {
+   "files": [
+    "sfx/streak_1.mp3",
+    "sfx/streak_2.mp3",
+    "sfx/streak_3.mp3"
+   ],
+   "bus": "sfx"
+  },
+  "tick": {
+   "files": [
+    "sfx/tick_1.mp3",
+    "sfx/tick_2.mp3",
+    "sfx/tick_3.mp3"
+   ],
+   "bus": "ui"
+  }
+ },
+ "music": {
+  "fire": {
+   "pad": 0.1,
+   "layers": {
+    "base": "music/fire_base.mp3",
+    "drive": "music/fire_drive.mp3",
+    "lead": "music/fire_lead.mp3"
+   },
+   "bpm": 126.000126,
+   "length": 30.476166666666668
+  }
+ }
+}

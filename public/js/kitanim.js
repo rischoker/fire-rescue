@@ -15,7 +15,7 @@ const wp = (o, v = new THREE.Vector3()) => o.getWorldPosition(v);
 // Cuando haya clips de Meshy para el podio (Victory_Cheer, Hand_on_Hip_Gesture…), se ponen aquí.
 // Clips de Mixamo elegidos por Leonardo. Podio si ganan / si pierden (la pose la decide main.js según el premio).
 const POSE_CLIP_WIN = { hero: 'Victory', victory: 'Silly_Dancing', salute: 'Salute', crossed: 'Breathing_Idle', cheer: 'Victory', point: 'Pointing' };
-const POSE_CLIP_LOSE = { hero: 'Wiping_Sweat', victory: 'Sad_Idle', salute: 'Salute', crossed: 'Defeat', cheer: 'Kneeling', point: 'Sitting_Disbelief' };
+const POSE_CLIP_LOSE = { hero: 'Wiping_Sweat', victory: 'Sad_Idle', salute: 'Salute', crossed: 'Defeat', cheer: 'Kneeling', point: 'Sad_Idle' };
 // clips en los que la mano derecha está ocupada: la herramienta se guarda
 const BUSY_CLIPS = new Set(['Salute', 'Pointing', 'Silly_Dancing', 'Wiping_Sweat', 'Sitting_Disbelief', 'Kneeling', 'Defeat']);
 const POSE_LOSE_IK = {};
